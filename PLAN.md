@@ -9,8 +9,6 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Canonical cross-platform build architecture
 
-- [x] Namespace complete products by implementation/PF/VARIANT/profile and atomically publish only the canonical command set in bin/PF, preserving working selections on failure and foreign builds (commit db8bdac; done 2026-10-23 17:07 EDT).
-- [x] Make the default Nix output select the canonical Zig/C CLI while retaining separately consumable language-specific CLIs, libraries and an explicitly named aggregate (commit db8bdac; done 2026-10-23 17:07 EDT).
 - [x] Add failing Bash conformance tests for selection, scopes, hostile inputs, ABI/profile isolation, publication rollback and concurrency; include them in ./test and verify a real canonical host build (commit db8bdac; done 2026-10-23 17:07 EDT).
 - [x] Migrate build/run/test helpers, packaging and documentation together, retain recoverable legacy products and report unexecuted foreign-platform checks without changing global shell configuration (commit db8bdac; done 2026-10-23 17:07 EDT).
 - [x] Make every CLI's one-line --about identify its actual PF and applicable ABI variant, ignoring conflicting runtime target variables for compiled outputs (commit db8bdac; done 2026-10-23 17:07 EDT).
@@ -25,7 +23,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 - [ ] Execute native Windows ARM64 copy publication, DLL placement and installed self-tests; cross-build evidence is not native execution.
 - [ ] Execute the Roc CLI/C ABI on native aarch64 Linux and extend official-platform packaging beyond Linux before widening runtime support claims.
 - [ ] Produce and execute Solaris/illumos and DragonFly artifacts before claiming runtime support; source selectors alone are not execution evidence.
-- [x] Build and measure equivalent Zig/Rust WASI probes. Answer: Rust led on bulk DRBG bytes, Zig led on the measured nonlinear samplers and had the smaller probe; retain the existing Zig reactor (context: docs/plan_context/wasi_comparison.md; this change; done 2026-12-01 14:07 EST).
+- [x] Build and measure equivalent Zig/Rust WASI probes. Answer: Rust led on bulk DRBG bytes, Zig led on the measured nonlinear samplers and had the smaller probe; retain the existing Zig reactor (context: docs/plan_context/wasi_comparison.md; commit 6084bf8; done 2026-12-01 14:07 EST).
 
 ## Post-shipment distribution enhancements
 
@@ -50,7 +48,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 - [ ] Qualify a coordinated Rust 1.100.x Nix toolchain update when scheduled; prefer 1.100.1 over 1.100.0, match the official Windows ARM64 compiler and both standard libraries, preserve MSRV and Kani pin, and run format/lint, full tests, external consumers and target checks.
 - [ ] Specify and add parameterized bounded-integer, sparse distinct, checked u64 geometric and weighted-index consumer APIs with Zig-native entrypoints and construction IDs (context: docs/plan_context/consumer_sampling.md).
 - [x] Deliver the password-generator entropy assessment. Answer: use the canonical Zig-backed `random --true-random --count 1 "0...$dictionary_size"`; the sampler rejects biased tail words and fails on partial-source EOF, with fork/OS caveats documented (context: docs/plan_context/legacy_decisions.md#password-generator-entropy-assessment; commit 5e83cd3; done 2026-12-01 14:05 EST).
-- [ ] Remove `luajitFixed` only when locked nixpkgs LuaJIT includes the verified #1499 fix (roll ≥1785606157); enforce toolchain/mitigation threshold alignment.
+- [x] Remove the temporary LuaJIT override now that locked nixpkgs uses verified fixed revision 1edc3e5; enforce the minimum roll, identical cross-architecture source, and actual packaged interpreter/mitigation state (this change; done 2026-12-01 14:35 EST; context: docs/luajit-1499-pin-investigation.md).
 - [ ] Consider optional I/O-edge output pacing without changing sampled values or claiming improved entropy/statistical quality.
 
 ## Formal verification
@@ -68,6 +66,6 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 ### Experimental Bend 2 backend
 
 - [ ] Measure caller-owned Bend deterministic read-ahead, prepared ranges/batches and exact wide-division/remainder improvements individually before considering promotion (context: docs/plan_context/bend2_evaluation.md).
-- [ ] Investigate the intermittent nonpositive-clock rejection in the Bend benchmark smoke probe, retaining invalid-clock refusals and frozen profiling baselines.
+- [x] Investigate the intermittent nonpositive-clock rejection. Answer: the startup probe ran an unrelated tiny throughput sample after READY; stop after verified readiness and aggregate the separate checked throughput smoke batches without accepting invalid clocks or changing baselines (this change; done 2026-12-01 14:35 EST; context: docs/plan_context/bend2_evaluation.md#measurement-contract).
 - [ ] Strengthen executable-linked Bend stream/arithmetic/sampler refinement beyond the four initial invariants and address documented runtime/erasure/stress gaps (context: docs/reports/2026-10-20-bend2-full-evaluation.md).
 - [ ] Execute native Bend C-ABI/CLI checks on aarch64 Linux/macOS before widening the Linux-x86_64-only runtime evidence.

@@ -146,7 +146,7 @@ ok(unnorm_r1, "norm: out-of-contract INPUT exponent on an UNNORMALIZED mantissa 
 local unnorm_r2, unnorm_why2 = rejects_norm(1LL, -2147483649, "fixed.norm: exponent outside i32")
 ok(unnorm_r2, "norm: same gap, negative side (input one past I32_MIN, needs right-shifts) [B1]", unnorm_why2)
 -- mul's and div's identical gap (e1/e2 individually out of contract,
--- cancelling back in-range once combined) is pinned further down, right
+-- canceling back in-range once combined) is pinned further down, right
 -- after each function's own rejects_mul/rejects_div helper is defined.
 
 -- zero is canonical
@@ -773,7 +773,7 @@ do
 	ok(fn("") == true, "needs_1499_mitigation(''): fail-safe assumes mitigation IS needed")
 	ok(fn("garbage") == true, "needs_1499_mitigation('garbage'): fail-safe assumes mitigation IS needed")
 	ok(fn("LuaJIT 2.0.5") == true, "needs_1499_mitigation('LuaJIT 2.0.5'): unrecognized branch, fail-safe assumes needed")
-	ok(fn("LuaJIT 2.1.1774638290") == true, "needs_1499_mitigation: pinned toolchain's actual version needs the mitigation")
+	ok(fn("LuaJIT 2.1.1774638290") == true, "needs_1499_mitigation: a confirmed older version needs the mitigation")
 	ok(fn("LuaJIT 2.1.1785606157") == false, "needs_1499_mitigation: the verified upstream-fixed build (commit 5ed524c) does not need it (exact threshold)")
 	ok(fn("LuaJIT 2.1.1785606156") == true, "needs_1499_mitigation: one roll below the fix threshold still needs it (boundary, not off-by-one)")
 	-- This exact version string is upstream commit 4886b676 -- docs/luajit-
@@ -784,6 +784,13 @@ do
 	-- the threshold, which silently treated this confirmed-broken build as
 	-- already fixed (mitigation disabled, failing OPEN on a buggy runtime).
 	ok(fn("LuaJIT 2.1.1785577137") == true, "needs_1499_mitigation: the confirmed-still-broken build from docs/luajit-bug-report.md must need the mitigation")
+	-- The release derivation knows which package it selected. Validate what
+	-- actually ran, not just the package's advertised version field.
+	local packaged = os.getenv("RANDOM_LUAJIT_EXPECT_VERSION")
+	if packaged then
+		ok(jit.version == "LuaJIT " .. packaged, "packaged fixed-point tests run under the locked LuaJIT version")
+		ok(not fx._needs_1499_mitigation_for_tests, "packaged LuaJIT is above the runtime mitigation floor")
+	end
 end
 
 end

@@ -10,8 +10,8 @@
 # handoff called it "the single most valuable outstanding check".
 #
 # WHAT IT COMPARES
-# Three interpreters, all built from the IDENTICAL pinned LuaJIT source
-# (flake.nix's pinLuajit), so exactly one variable moves per pair:
+# Three interpreters, all built from the IDENTICAL locked LuaJIT revision
+# (checked when flake.nix constructs the toolchain), so one variable moves per pair:
 #   x86_64-glibc    baseline
 #   x86_64-musl     libc differs,         architecture held fixed
 #   aarch64-glibc   architecture differs, libc family held fixed
@@ -650,7 +650,7 @@ if [ -n "${CROSS_ARCH_REMOTE-}" ]; then
 			ok "remote sensitivity live (libm differs: $([ $libm_diff -eq 1 ] && echo yes || echo no), float->int differs: $([ $f2i_diff -eq 1 ] && echo yes || echo no))"
 		fi
 
-		# Emulation fidelity: if the remote is aarch64, its float->int behaviour
+			# Emulation fidelity: if the remote is aarch64, its float->int behavior
 		# should match the qemu aarch64 leg exactly. That is what upgrades the
 		# emulated leg from "probably faithful" to "demonstrated faithful".
 		if [ -s "$tmp/f2i.aarch64-glibc" ] && cmp -s "$tmp/f2i.aarch64-glibc" "$tmp/remote.f2i"; then

@@ -351,69 +351,21 @@
           { name = "include"; path = "${randomRocNative}/include"; }
         ];
 
-        # LuaJIT/LuaJIT#1499 (https://github.com/LuaJIT/LuaJIT/issues/1499):
-        # nixpkgs-unstable's own pkgs.luajit still pins a pre-fix commit
-        # (fbb36bb6, reporting "LuaJIT 2.1.1774638290"), which is why
-        # lib/fixed.lua carries jit.off(div_signed)/jit.off(M.norm) --
-        # ~5.7x slower on the soft-float distributions, measured via
-        # hyperfine (see lib/fixed.lua's own doc comments). Override just
-        # `version`/`src` on top of nixpkgs' existing luajit derivation (no
-        # patches to carry forward -- confirmed via `nix eval
-        # nixpkgs#luajit.patches`, empty list -- so every other build
-        # attribute nixpkgs already tuned stays exactly as-is) so this
-        # flake's own build gets the fix NOW, without waiting for nixpkgs
-        # to catch up.
-        #
-        # This does NOT let the runtime version gate
-        # (NEEDS_1499_MITIGATION, computed from `jit.version` at
-        # lib/fixed.lua load time) go away: a user running bin/random
-        # against their OWN system LuaJIT (outside this flake's package
-        # output) may still be on a pre-fix build, so the mitigation stays
-        # conditional on the ACTUAL running interpreter's version, not on
-        # what this flake happens to pin.
-        #
-        # DROP THIS OVERRIDE once nixpkgs-unstable's own pkgs.luajit picks
-        # up a post-#1499-fix commit -- see PLAN.md.
-        #
-        # NOTE on the exact commit pinned here, empirically determined,
-        # NOT the bare fix commit's own hash -- see docs/luajit-1499-pin-
-        # investigation.md for the full investigation, including two
-        # SEPARATE LuaJIT bugs this pin exposed in the former deterministic code
-        # and how they were isolated and fixed. Short version: Mike Pall's
-        # actual #1499 fix is commit 5ed524c09fec64bed46b4bf74fa03be9083b0963
-        # ("Don't fold -a / -b for unsigned operands"), but it lives on
-        # LuaJIT's `master` branch, whose Makefile reports MAJVER=2
-        # MINVER=0 -- a bare build of it reports itself as
-        # "LuaJIT 2.0.1785605975", which `needs_1499_mitigation`'s
-        # "2%.1%.(%d+)" pattern does not match at all, so the fail-safe
-        # branch would keep the mitigation ON regardless of the roll
-        # number. `28084004ee68d576f3f0c9ea61ea448fe3e10f07` ("Merge
-        # branch 'master' into v2.1") is the commit that actually merges
-        # 5ed524c's fix into the `v2.1` branch -- confirmed an ancestor-
-        # inclusive merge via `git merge-base --is-ancestor`, and its
-        # Makefile reports MAJVER=2 MINVER=1, matching the "2.1.x" format
-        # every consumer of this project (and LUAJIT_1499_FIXED_IN)
-        # expects. Its roll number, 1785606157, is exactly what
-        # lib/fixed.lua's LUAJIT_1499_FIXED_IN already used -- no change
-        # needed there.
-        # Factored into a function (rather than a one-off overrideAttrs) purely
-        # so the cross-architecture toolchains below can apply the IDENTICAL
-        # pin. If the musl and aarch64 interpreters were built from a different
-        # LuaJIT revision than the native one, a digest mismatch in
-        # tests/cross_arch_diff could not distinguish "the arithmetic diverges
-        # across architectures" (the thing under test) from "these are
-        # different LuaJIT versions" (an uncontrolled variable).
-        pinLuajit = lj: lj.overrideAttrs (old: {
-          version = "2.1.1785606157";
-          src = pkgs.fetchFromGitHub {
-            owner = "LuaJIT";
-            repo = "LuaJIT";
-            rev = "28084004ee68d576f3f0c9ea61ea448fe3e10f07";
-            hash = "sha256-S0D5YMHDFHUpct8H4U58zFHhAAsnPRR1jUR6JmAIfdg=";
-          };
-        });
-
-        luajitFixed = pinLuajit pkgs.luajit;
+        # Locked nixpkgs now carries the verified v2.1 #1499 fix. Keep this
+        # threshold aligned with lib/fixed.lua's standalone runtime guard;
+        # the packaged fixed-point test checks the actual interpreter too.
+        requireFixedLuajit = lj:
+          assert pkgs.lib.assertMsg (
+            builtins.match "2[.]1[.][0-9]+" lj.version != null
+            && pkgs.lib.versionAtLeast lj.version "2.1.1785606157"
+          ) "LuaJIT ${lj.version} does not meet Random's verified v2.1 #1499 floor";
+          lj;
+        luajitToolchain = requireFixedLuajit pkgs.luajit;
+        crossLuajit = lj:
+          assert pkgs.lib.assertMsg (
+            lj.version == luajitToolchain.version && lj.src.rev == luajitToolchain.src.rev
+          ) "All Random cross-architecture LuaJIT legs must use the same revision";
+          lj;
 
         # --- Cross-architecture differential toolchains ---------------------
         # README's headline claim is that seeded streams are bit-identical
@@ -433,9 +385,9 @@
         crossSupported = system == "x86_64-linux";
         crossToolchains = pkgs.runCommand "random-cross-toolchains" { } ''
           mkdir -p $out/bin
-          ln -s ${luajitFixed}/bin/luajit $out/bin/luajit-x86_64-glibc
-          ln -s ${pinLuajit pkgs.pkgsMusl.luajit}/bin/luajit $out/bin/luajit-x86_64-musl
-          ln -s ${pinLuajit pkgs.pkgsCross.aarch64-multiplatform.luajit}/bin/luajit \
+          ln -s ${luajitToolchain}/bin/luajit $out/bin/luajit-x86_64-glibc
+          ln -s ${crossLuajit pkgs.pkgsMusl.luajit}/bin/luajit $out/bin/luajit-x86_64-musl
+          ln -s ${crossLuajit pkgs.pkgsCross.aarch64-multiplatform.luajit}/bin/luajit \
                 $out/bin/luajit-aarch64-glibc
           ln -s ${pkgs.qemu-user}/bin/qemu-aarch64 $out/bin/qemu-aarch64
           ln -s ${pkgs.qemu-user}/bin/qemu-x86_64 $out/bin/qemu-x86_64
@@ -446,7 +398,7 @@
         '';
 
         # LuaJIT is the only runtime dependency (ffi + bit are built in).
-        runtimeTools = [ luajitFixed ];
+        runtimeTools = [ luajitToolchain ];
         # External tools the executable shells out to / the test suite needs.
         testTools = with pkgs; [
           bashInteractive coreutils gnugrep ripgrep gawk bc xxd binutils gnutar git file
@@ -691,7 +643,7 @@
 			ln -s random $out/bin/nrandom
 			ln -s random $out/bin/drandom
 			substituteInPlace $out/bin/random \
-			  --replace-fail '#!/usr/bin/env luajit' '#!${luajitFixed}/bin/luajit'
+			  --replace-fail '#!/usr/bin/env luajit' '#!${luajitToolchain}/bin/luajit'
 			substituteInPlace $out/tests/random_test \
 			  --replace-fail '#!/usr/bin/env bash' '#!${pkgs.bash}/bin/bash'
 			wrapProgram $out/tests/random_test \
@@ -831,7 +783,7 @@
 		# entire compiler-bootstrap universe rather than model what selecting this
 		# binary-cache output asks a consumer to build.
 		luaDeclaredBuildInputNames = map pkgs.lib.getName
-		  ([ pkgs.stdenvNoCC luajitFixed randomLuaLib ] ++ randomLuaNativeBuildInputs
+		  ([ pkgs.stdenvNoCC luajitToolchain randomLuaLib ] ++ randomLuaNativeBuildInputs
 		    ++ installedTestTools);
 		luaForbiddenBuildMarkers = [
 		  "random-zig" "random-rust" "random-lean"
@@ -981,7 +933,7 @@
           # aarch64-darwin leg of the cross-architecture evidence be gathered on
           # real hardware rather than under emulation -- with LuaJIT source held
           # constant, so architecture and libc remain the only variables.
-          luajitPinned = luajitFixed;
+          luajitPinned = luajitToolchain;
         # `nixpkgs.lib`, NOT `pkgs.lib`: deciding this attrset's NAMES must not
         # force `pkgs`. eachDefaultSystem still enumerates x86_64-darwin, which
         # nixpkgs 26.11 has dropped -- forcing `pkgs` for that system throws at
@@ -1092,6 +1044,7 @@
         checks.random-test = pkgs.runCommand "random-test"
           ({
             nativeBuildInputs = runtimeTools ++ testTools ++ zigTools ++ rustTools ++ leanTools ++ rocTools ++ [ bendToolchain performanceProfile ];
+            RANDOM_LUAJIT_EXPECT_VERSION = luajitToolchain.version;
             BEND_NO_TELEMETRY = "1";
             RANDOM_BEND_LIBDIR = "${randomBendLib}";
             RANDOM_BEND_PROBEDIR = "${randomBendProbe}";
@@ -1356,7 +1309,7 @@
 		checks.library-packages = pkgs.runCommand "random-library-packages"
 		  {
 			nativeBuildInputs = [
-			  luajitFixed pkgs.lean4 pkgs.zig_0_16 pkgs.cargo pkgs.rustc
+			  luajitToolchain pkgs.lean4 pkgs.zig_0_16 pkgs.cargo pkgs.rustc
 			  pkgs.rustPlatform.cargoSetupHook bendToolchain pkgs.nodejs
 			];
 			cargoDeps = rustCargoDeps;
@@ -1620,7 +1573,7 @@
             BEND_NO_TELEMETRY = "1";
           };
           ziggurat = pkgs.mkShell {
-            packages = [ pkgs.zig_0_16 luajitFixed pkgs.bash pkgs.jq pkgs.coreutils
+            packages = [ pkgs.zig_0_16 luajitToolchain pkgs.bash pkgs.jq pkgs.coreutils
               pkgs.cargo pkgs.rustc pkgs.rustfmt
               performanceProfile ];
             RANDOM_MPFR_LIBRARY = "${pkgs.mpfr}/lib/libmpfr${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
@@ -1667,7 +1620,7 @@
 		  };
         } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
           bend2-profile = pkgs.mkShell {
-            packages = [ bendToolchain pkgs.nodejs luajitFixed pkgs.bash
+            packages = [ bendToolchain pkgs.nodejs luajitToolchain pkgs.bash
               pkgs.coreutils pkgs.jq pkgs.time pkgs.rustfmt pkgs.git
               performanceProfile ];
             BEND_NO_TELEMETRY = "1";

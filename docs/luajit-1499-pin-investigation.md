@@ -18,6 +18,14 @@ mismatch) held up under the same scrutiny and is unchanged. The sections
 are kept, not deleted, per this project's own discipline that a
 documented non-finding is worth more than silence.
 
+**2026-12-01 follow-up:** Locked nixpkgs now provides LuaJIT 2.1.1785763465
+from [an upstream descendant of the fixed v2.1 merge](https://github.com/LuaJIT/LuaJIT/compare/28084004ee68d576f3f0c9ea61ea448fe3e10f07...1edc3e52b67eaf6ce5f809be8e17d6862594b8bc).
+The package override is no longer needed. Nix enforces the verified roll
+floor and uses the same source revision on x86-64 glibc, x86-64 musl and
+AArch64 glibc; the packaged fixed-point suite checks the observed interpreter
+and mitigation state. The runtime compatibility guard stays in place for
+standalone users of older or unrecognized LuaJIT versions.
+
 ## 1. The commit hash didn't report the version string everyone expected
 
 The task's starting assumption: pin commit

@@ -131,9 +131,9 @@ end
 -- this file at all.
 --
 -- jit.version carries a rolling build timestamp as the third dotted
--- component (e.g. "LuaJIT 2.1.1774638290" on the toolchain this
--- project's flake.nix currently pins, "LuaJIT 2.1.1785606157" on a
--- build of the fix commit). Below LUAJIT_1499_FIXED_IN, #1499 is
+-- component (e.g. "LuaJIT 2.1.1774638290" on a pre-fix build,
+-- "LuaJIT 2.1.1785606157" on a build of the fix commit). Below
+-- LUAJIT_1499_FIXED_IN, #1499 is
 -- present; at or above it, the running LuaJIT carries the fix and
 -- jit.off is unnecessary overhead.
 --
