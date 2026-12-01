@@ -578,8 +578,13 @@ through a Nix store link. The publication layer verifies real executable headers
 and object/archive structure, retains resources and unknown user files, and
 switches the host command set together. Native Windows publication copies
 ordinary `.exe` files and adjacent DLL/resources instead of requiring symlinks.
-Its native runtime behavior still needs a Windows-hosted gate; cross-compilation
-and Linux-hosted copy-layout tests are not Windows execution evidence.
+The installed `random --test` has been exercised natively on macOS ARM64 and
+Windows AMD64, including publication to a case-insensitive Windows filesystem.
+The Windows loader also resolved public C ABI entry points in the copied DLL,
+and an external caller reproduced a 64-byte LuaJIT oracle vector through it.
+On Windows, running the self-tests requires Git Bash and the Bash suite's tools
+(including `bc`); ordinary random generation does not. Windows ARM64 is
+cross-built but has not been exercised on a native host.
 
 Automatic project PATH discovery should select only `bin/<host-PF>/`, followed
 by generic `bin/`. Do not recursively add foreign-platform children, `result/bin`

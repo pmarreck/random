@@ -38,6 +38,7 @@ let
 		# A native strip/fixup tool must not rewrite foreign PE or Mach-O files.
 		dontStrip = true;
 		dontPatchELF = true;
+		dontPatchShebangs = lib.hasPrefix "mswin-" pf;
 		buildPhase = ''
 			runHook preBuild
 			export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
@@ -71,13 +72,12 @@ let
 			install -Dm644 tests/fixture-cleanup.sh "$out/tests/fixture-cleanup.sh"
 			install -Dm644 ${metadata pf variant profile} "$out/share/random-build/product.json"
 			chmod +x "$out/tests/random_test"
-			# In strictDeps cross packages, implicit shebang discovery uses the
-			# target PATH. The self-test is a build-host Bash script, not machine
-			# code for that target; pin its interpreter explicitly before wrapping.
-			substituteInPlace "$out/tests/random_test" \
-			  --replace-fail '#!/usr/bin/env bash' '#!${pkgs.bash}/bin/bash'
-			wrapProgram "$out/tests/random_test" \
-			  --prefix PATH : ${lib.makeBinPath installedTestTools}
+			${lib.optionalString (!lib.hasPrefix "mswin-" pf) ''
+			  substituteInPlace "$out/tests/random_test" \
+			    --replace-fail '#!/usr/bin/env bash' '#!${pkgs.bash}/bin/bash'
+			  wrapProgram "$out/tests/random_test" \
+			    --prefix PATH : ${lib.makeBinPath installedTestTools}
+			''}
 			runHook postInstall
 		'';
 		doInstallCheck = true;
@@ -86,6 +86,11 @@ let
 			source build-support/core.sh
 			source build-support/fs.sh
 			rb_verify_product "$out" zig ${lib.escapeShellArg pf} ${lib.escapeShellArg variant} ${lib.escapeShellArg zigTargets.${pf}.${variant}}
+			# The Windows CLI starts the receiving host's Bash explicitly.
+			# A build-host Nix wrapper would make the copied suite unusable.
+			${lib.optionalString (lib.hasPrefix "mswin-" pf) ''
+			  cmp tests/random_test "$out/tests/random_test"
+			''}
 			runHook postInstallCheck
 		'';
 		meta = {

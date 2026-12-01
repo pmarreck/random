@@ -3,6 +3,12 @@
 test_trash() {
 	local target="${1:?test fixture path required}" destination
 	local trash="${2:-${RANDOM_TEST_TRASH_DIR:-${HOME:?}/.Trash}}"
+	case "$(uname -s)" in
+		MINGW*|MSYS*|CYGWIN*)
+			case "$trash" in [A-Za-z]:[\\/]*)
+				trash=$(cygpath -u -- "$trash") || return 1 ;;
+			esac ;;
+	esac
 	case "$target" in
 		/|"${HOME:?}"|"${HOME:?}/"|.|..) echo "refusing broad fixture target: $target" >&2; return 1 ;;
 	esac

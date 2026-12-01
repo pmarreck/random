@@ -10,6 +10,8 @@ cli_test_setup() {
 	CLI_TEST_SHIM_DIR=""
 	CLI_TEST_TARGET=""
 	CLI_TEST_LEAN=0
+	local windows=0
+	case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
 	RANDOM_TEST_SEED_ENV="DRANDOM_SEED"
 	RANDOM_TEST_OTHER_SEED_ENV="DRANDOMZ_SEED"
 	RANDOM_TEST_OTHER_SEED_ENVS="DRANDOMZ_SEED DRANDOMR_SEED DRANDOML_SEED DRANDOMROC_SEED DRANDOMB_SEED"
@@ -51,9 +53,13 @@ cli_test_setup() {
 			;;
 	esac
 
-	case "$RANDOM_TEST_CLI" in
-		*/*) cli_candidate="$RANDOM_TEST_CLI" ;;
-		*) cli_candidate="$(command -v "$RANDOM_TEST_CLI" 2>/dev/null || true)" ;;
+	local candidate="$RANDOM_TEST_CLI"
+	if [ "$windows" -eq 1 ]; then
+		candidate=$(cygpath -u -- "$candidate") || return 1
+	fi
+	case "$candidate" in
+		*/*) cli_candidate="$candidate" ;;
+		*) cli_candidate="$(command -v "$candidate" 2>/dev/null || true)" ;;
 	esac
 	if [ -z "$cli_candidate" ] || [ ! -x "$cli_candidate" ]; then
 		echo "RANDOM_TEST_CLI is not executable: $RANDOM_TEST_CLI" >&2
@@ -72,6 +78,22 @@ cli_test_setup() {
 		return 0
 	fi
 	CLI_TEST_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/random-cli-test.XXXXXX")" || return 1
+	if [ "$windows" -eq 1 ]; then
+		# Stock Git Bash need not be allowed to create symlinks. Keep the
+		# .exe extension and real invocation names for the argument parser.
+		local name resolved
+		for name in random nrandom drandom randomr nrandomr drandomr randoml nrandoml drandoml; do
+			cp -- "$CLI_TEST_TARGET" "$CLI_TEST_SHIM_DIR/$name.exe" || return 1
+		done
+		export PATH="$CLI_TEST_SHIM_DIR:$PATH"
+		resolved="$(command -v random)"
+		if [[ "$resolved" != "$CLI_TEST_SHIM_DIR/random" &&
+		      "$resolved" != "$CLI_TEST_SHIM_DIR/random.exe" ]]; then
+			echo "RANDOM_TEST_CLI selector did not take control of random" >&2
+			return 1
+		fi
+		return 0
+	fi
 	if [ "$CLI_TEST_LEAN" -eq 1 ]; then
 		printf '#!%s\nRANDOML_INVOKED_AS=randoml exec %q "$@"\n' \
 			"$(command -v bash)" "$CLI_TEST_TARGET" >"$CLI_TEST_SHIM_DIR/random"

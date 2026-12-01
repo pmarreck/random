@@ -1067,6 +1067,16 @@ test_random() {
 	(( tests++ ))
 	echo "Testing --true-random and frontend seed-environment separation..."
 	local entropy_fixture=/dev/zero true_bytes other_seed_bytes
+	local entropy_tmp=
+	case "$(uname -s)" in
+		MINGW*|MSYS*|CYGWIN*)
+			# /dev/zero is supplied by the shell, not a file the native CRT
+			# can open. Supply the same 32 bytes as a real fixture on Windows.
+			entropy_tmp=$(mktemp -d "${TMPDIR:-/tmp}/random-entropy.XXXXXX") || return 1
+			entropy_fixture="$entropy_tmp/zeros"
+			printf '\0%.0s' {1..32} >"$entropy_fixture" || return 1
+			;;
+	esac
 	true_bytes=$(env "$RANDOM_TEST_SEED_ENV=424242" random --true-random --random-source "$entropy_fixture" -b -c 32 2>/dev/null | xxd -p -c 256)
 	other_seed_bytes=""
 	local one_other_seed_bytes
@@ -1082,6 +1092,9 @@ test_random() {
 		echo "✓ --true-random overrides $RANDOM_TEST_SEED_ENV; other frontend seed environments are inert"
 	else
 		echo "✗ true-random/seed-environment separation failed: true='$true_bytes' other='$other_seed_bytes'" >&2
+		(( fails++ ))
+	fi
+	if [ -n "$entropy_tmp" ] && ! test_trash "$entropy_tmp"; then
 		(( fails++ ))
 	fi
 

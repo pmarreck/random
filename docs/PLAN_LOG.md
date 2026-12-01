@@ -122,3 +122,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 
 - [x] [Experimental Bend 2 backend] Pin Bend 2.0.37 and implement independent seeded BLAKE3 bytes, checked chunk/resume behavior and signed bounded integers against frozen oracles; 45 suites passed (commit bc736a2; done 2026-10-20 13:10 EDT; context: docs/plan_context/bend2_evaluation.md).
 - [x] [Experimental Bend 2 backend] Check four executed Bend invariants with pinned-kernel verdicts and specification/implementation mutation controls (commit bc736a2 plus strengthened guards in this change; done 2026-10-20 14:00 EDT; context: docs/plan_context/bend2_evaluation.md).
+- [x] [Experimental Bend 2 backend] Implement independent Bend fixed arithmetic and all current nonlinear samplers with exact intermediate/value/cursor controls (this change; done 2026-10-20 19:35 EDT; context: docs/plan_context/bend2_evaluation.md).

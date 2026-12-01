@@ -4,8 +4,8 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Distribution charts
 
-- [x] Add a near-top distribution chart help section with runnable default-help and customized --view examples across all CLI frontends (this change; done 2026-12-01 13:37 EST).
-- [x] Label actual distribution chart axis bounds and mark readable tick intervals across UTF-8, Kitty and Sixel; keep sampler bytes and shared CLI acceptance unchanged (this change; done 2026-12-01 13:37 EST).
+- [x] Add a near-top distribution chart help section with runnable default-help and customized --view examples across all CLI frontends (commit 3edfc5e; done 2026-12-01 13:37 EST).
+- [x] Label actual distribution chart axis bounds and mark readable tick intervals across UTF-8, Kitty and Sixel; keep sampler bytes and shared CLI acceptance unchanged (commit 3edfc5e; done 2026-12-01 13:37 EST).
 
 ## Canonical cross-platform build architecture
 
@@ -22,7 +22,8 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Platform coverage
 
-- [ ] Execute native macOS/Windows publication and resource lookup, including Windows copy/DLL handling, and validate the layout on a case-insensitive filesystem before claiming those runtime gates.
+- [x] Execute native macOS ARM64 and Windows AMD64 publication and resource lookup, including Windows copy/DLL adjacency on a case-insensitive filesystem; 86 installed CLI tests passed on each (this change; done 2026-12-01 13:39 EST).
+- [ ] Execute native Windows ARM64 copy publication, DLL placement and installed self-tests; cross-build evidence is not native execution.
 - [ ] Execute the Roc CLI/C ABI on native aarch64 Linux and extend official-platform packaging beyond Linux before widening runtime support claims.
 - [ ] Produce and execute Solaris/illumos and DragonFly artifacts before claiming runtime support; source selectors alone are not execution evidence.
 - [ ] Build comparable Zig/Rust WASI artifacts and measure size, startup, DRBG, and nonlinear throughput under one runtime before choosing shipped variants.
@@ -48,7 +49,6 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 ## Integration and maintenance
 
 - [ ] Qualify a coordinated Rust 1.100.x Nix toolchain update when scheduled; prefer 1.100.1 over 1.100.0, match the official Windows ARM64 compiler and both standard libraries, preserve MSRV and Kani pin, and run format/lint, full tests, external consumers and target checks.
-- [ ] Investigate the intermittent nonpositive-clock rejection in the short-run benchmark smoke probe, retaining invalid-clock refusals and frozen profiling baselines.
 - [ ] Specify and add parameterized bounded-integer, sparse distinct, checked u64 geometric and weighted-index consumer APIs with Zig-native entrypoints and construction IDs (context: docs/plan_context/consumer_sampling.md).
 - [ ] Locate or deliver the outstanding password-generator entropy assessment with source/range/security/fork/partial-read evidence and a known-green commit; no dotfiles changes.
 - [ ] Remove `luajitFixed` only when locked nixpkgs LuaJIT includes the verified #1499 fix (roll ≥1785606157); enforce toolchain/mitigation threshold alignment.
@@ -68,8 +68,8 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ### Experimental Bend 2 backend
 
-- [x] Implement independent Bend fixed arithmetic and all current nonlinear samplers with exact intermediate/value/cursor controls (this change; done 2026-10-20 19:35 EDT; context: docs/plan_context/bend2_evaluation.md).
 - [x] Export independent Bend source/coherent-JS SDK, static/shared C ABI and CLI as isolated Nix outputs with installed-consumer checks (this change; done 2026-10-20 19:35 EDT; context: docs/plan_context/bend2_evaluation.md).
 - [ ] Measure caller-owned Bend deterministic read-ahead, prepared ranges/batches and exact wide-division/remainder improvements individually before considering promotion (context: docs/plan_context/bend2_evaluation.md).
+- [ ] Investigate the intermittent nonpositive-clock rejection in the Bend benchmark smoke probe, retaining invalid-clock refusals and frozen profiling baselines.
 - [ ] Strengthen executable-linked Bend stream/arithmetic/sampler refinement beyond the four initial invariants and address documented runtime/erasure/stress gaps (context: docs/reports/2026-10-20-bend2-full-evaluation.md).
 - [ ] Execute native Bend C-ABI/CLI checks on aarch64 Linux/macOS before widening the Linux-x86_64-only runtime evidence.

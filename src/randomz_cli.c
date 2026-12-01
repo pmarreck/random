@@ -25,6 +25,7 @@
 #if RANDOMZ_ENTROPY_BACKEND_GETRANDOM
 #include <sys/random.h>
 #endif
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -580,18 +581,53 @@ static bool test_file_exists(const char *path)
 	return true;
 }
 
-static char *relative_test_path(const char *suffix)
+static char *find_test_executable(void)
 {
-	const char *slash = strrchr(program_path, '/');
-	const char *backslash = strrchr(program_path, '\\');
+#if defined(_WIN32)
+	/* The CRT's argv[0] need not include a path. Use the loaded image. */
+	const DWORD capacity = 32768;
+	char *candidate = malloc(capacity);
+	if (candidate == NULL) return NULL;
+	DWORD length = GetModuleFileNameA(NULL, candidate, capacity);
+	if (length > 0 && length < capacity) return candidate;
+	free(candidate);
+#else
+	if (strchr(program_path, '/') != NULL) return NULL;
+	const char *begin = getenv("PATH");
+	if (begin == NULL || *program_path == '\0') return NULL;
+	size_t name_len = strlen(program_path);
+	for (;;) {
+		const char *end = strchr(begin, ':');
+		size_t dir_len = end == NULL ? strlen(begin) : (size_t)(end - begin);
+		size_t prefix_len = dir_len == 0 ? 1 : dir_len;
+		char *candidate = malloc(prefix_len + name_len + 2);
+		if (candidate == NULL) return NULL;
+		memcpy(candidate, dir_len == 0 ? "." : begin, prefix_len);
+		candidate[prefix_len] = '/';
+		memcpy(candidate + prefix_len + 1, program_path, name_len + 1);
+		struct stat info;
+		if (stat(candidate, &info) == 0 && S_ISREG(info.st_mode) &&
+			access(candidate, X_OK) == 0) return candidate;
+		free(candidate);
+		if (end == NULL) break;
+		begin = end + 1;
+	}
+#endif
+	return NULL;
+}
+
+static char *relative_test_path(const char *executable, const char *suffix)
+{
+	const char *slash = strrchr(executable, '/');
+	const char *backslash = strrchr(executable, '\\');
 	const char *last = slash;
 	if (backslash != NULL && (last == NULL || backslash > last)) last = backslash;
 	if (last == NULL) return NULL;
-	size_t directory_length = (size_t)(last - program_path);
+	size_t directory_length = (size_t)(last - executable);
 	size_t needed = directory_length + strlen(suffix) + 1;
 	char *candidate = malloc(needed);
 	if (candidate == NULL) return NULL;
-	memcpy(candidate, program_path, directory_length);
+	memcpy(candidate, executable, directory_length);
 	memcpy(candidate + directory_length, suffix, strlen(suffix) + 1);
 	return candidate;
 }
@@ -600,12 +636,16 @@ static int run_test_suite(void)
 {
 	const char *depth = getenv("RANDOM_TEST_DEPTH");
 	if (depth != NULL && strcmp(depth, "1") == 0) return 0;
+	char *owned_executable = find_test_executable();
+	const char *executable = owned_executable == NULL ? program_path : owned_executable;
 	const char *path = getenv("RANDOM_TEST_FILE");
 	char *owned_path = NULL;
 	if (path == NULL || *path == '\0') {
-		const char *suffixes[] = { "/../tests/random_test", "/../../tests/random_test" };
+		const char *suffixes[] = {
+			"/tests/random_test", "/../tests/random_test", "/../../tests/random_test",
+		};
 		for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); ++i) {
-			owned_path = relative_test_path(suffixes[i]);
+			owned_path = relative_test_path(executable, suffixes[i]);
 			if (owned_path != NULL && test_file_exists(owned_path)) {
 				path = owned_path;
 				break;
@@ -618,15 +658,29 @@ static int run_test_suite(void)
 	if (!test_file_exists(path)) {
 		print_errorf("test file not found: %s", path);
 		free(owned_path);
+		free(owned_executable);
 		return 1;
 	}
 #if defined(_WIN32)
+	/* _spawnlp joins argv into a Windows command line. A filename cannot
+	 * contain double quotes, and the test-script path ends in a filename. */
+	size_t capacity = strlen(path) + 3;
+	char *quoted = malloc(capacity);
+	if (quoted == NULL) {
+		free(owned_path);
+		free(owned_executable);
+		print_error("out of memory preparing test path");
+		return 1;
+	}
+	(void)snprintf(quoted, capacity, "\"%s\"", path);
 	_putenv_s("FAST", "1");
 	_putenv_s("RANDOM_TEST_DEPTH", "0");
-	_putenv_s("RANDOM_TEST_CLI", program_path);
+	_putenv_s("RANDOM_TEST_CLI", executable);
 	_putenv_s("RANDOM_TEST_CLI_KIND", RANDOM_CLI_KIND);
-	intptr_t status = _spawnlp(_P_WAIT, "bash", "bash", path, NULL);
+	intptr_t status = _spawnlp(_P_WAIT, "bash", "bash", "--", quoted, NULL);
+	free(quoted);
 	free(owned_path);
+	free(owned_executable);
 	if (status == -1) print_error("could not run test suite (bash is required on Windows)");
 	return status == 0 ? 0 : 1;
 #else
@@ -634,7 +688,7 @@ static int run_test_suite(void)
 	if (child == 0) {
 		(void)setenv("FAST", "1", 1);
 		(void)setenv("RANDOM_TEST_DEPTH", "0", 1);
-		(void)setenv("RANDOM_TEST_CLI", program_path, 1);
+		(void)setenv("RANDOM_TEST_CLI", executable, 1);
 		(void)setenv("RANDOM_TEST_CLI_KIND", RANDOM_CLI_KIND, 1);
 		execl(path, path, (char *)NULL);
 		_exit(127);
@@ -642,6 +696,7 @@ static int run_test_suite(void)
 	if (child < 0) {
 		print_error("could not start test suite");
 		free(owned_path);
+		free(owned_executable);
 		return 1;
 	}
 	int status = 0;
@@ -649,9 +704,11 @@ static int run_test_suite(void)
 		if (errno == EINTR) continue;
 		print_error("could not wait for test suite");
 		free(owned_path);
+		free(owned_executable);
 		return 1;
 	}
 	free(owned_path);
+	free(owned_executable);
 	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 #endif
 }

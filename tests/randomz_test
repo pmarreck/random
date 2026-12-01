@@ -38,6 +38,32 @@ if [ -z "${RANDOMZ_DIFFERENTIAL_ONLY:-}" ]; then
 	rc=$?
 	if [ "$rc" -ne 0 ]; then fails=$((fails + 1)); fi
 
+	# These implementations share the C launcher's publication resource lookup.
+	case "$candidate_label" in
+	zig|roc|bend)
+		echo "Testing --test resource lookup in a publication isolated from the checkout..."
+		publication="$tmp/publication with spaces/bin/linux-amd64"
+		elsewhere="$tmp/unrelated working directory"
+		mkdir -p "$publication/tests" "$elsewhere" || exit 1
+		ln -s "$(realpath "$c_cli")" "$publication/random" || exit 1
+		printf '#!%s\nprintf "%%s\\n" "published self-test resource"\n' \
+			"$(command -v bash)" >"$publication/tests/random_test"
+		chmod +x "$publication/tests/random_test" || exit 1
+		for invocation in "$publication/random" random; do
+			probe=$(cd "$elsewhere" &&
+				env -u RANDOM_TEST_FILE -u RANDOM_TEST_DEPTH PATH="$publication:$PATH" \
+					"$invocation" --test 2>&1)
+			rc=$?
+			cases=$((cases + 1))
+			if [ "$rc" -ne 0 ] || [ "$probe" != 'published self-test resource' ]; then
+				printf 'frontend publication self-test FAILED (%s): %d %s\n' \
+					"${invocation##*/}" "$rc" "$probe" >&2
+				fails=$((fails + 1))
+			fi
+		done
+		;;
+	esac
+
 	RANDOM_TEST_CLI="$c_cli" RANDOM_TEST_CLI_KIND="${RANDOM_TEST_CLI_KIND:-zig}" \
 		"$here/drbg_test"
 	rc=$?
