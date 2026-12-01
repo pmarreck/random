@@ -1881,16 +1881,25 @@ local function main()
 		options.poisson or options.log_normal or options.beta or options.geometric
 	local direct_binary = options.binary_output and not has_distribution and
 		start_val == 0 and end_val == 255
-	local function stdout_failure()
+	local function stdout_failure(code)
 		-- EPIPE is 32 on supported POSIX/Windows CRTs. The consumer chose to
 		-- stop; do not publish a success cursor for buffered, unread bytes.
-		if ffi.errno() == 32 then os.exit(0) end
+		if code == 32 then os.exit(0) end
 		emit_error_json("stdout write failed", "io")
 		os.exit(1)
 	end
 	local function write_stdout(data)
-		if not io.stdout:write(data) then stdout_failure() end
+		local ok, _, code = io.stdout:write(data)
+		if not ok then stdout_failure(code) end
 	end
+	local function flush_stdout()
+		local ok, _, code = io.stdout:flush()
+		if not ok then stdout_failure(code) end
+	end
+	-- The I/O fast-function trace can lose a flush error after a side exit.
+	-- Keep only checked stdout I/O interpreted; sampling still uses the JIT.
+	jit.off(write_stdout)
+	jit.off(flush_stdout)
 
 	-- Fail on the first rejected write, before drawing the next chunk. A failed
 	-- stream cannot publish a successful continuation position.
@@ -1903,7 +1912,7 @@ local function main()
 			data = base64_encode(data:sub(1, complete))
 		elseif options.hex_output then data = binary_hex_encode(data) end
 		write_stdout(data)
-		if count == nil and not io.stdout:flush() then stdout_failure() end
+		if count == nil then flush_stdout() end
 	end
 
 	if direct_binary then
@@ -2010,7 +2019,7 @@ local function main()
 			end
 			write_stdout(formatted)
 			if options.delimiter == "\n" then write_stdout("\n") end
-			if count == nil and not io.stdout:flush() then stdout_failure() end
+			if count == nil then flush_stdout() end
 			first = false
 		end
 		if remaining ~= nil then remaining = remaining - 1 end
