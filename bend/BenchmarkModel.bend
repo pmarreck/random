@@ -91,8 +91,8 @@ def construct(valid: Bool, kind: U32, size: U32, repeats: U32, expected: U32, fi
 
 def parsed(kind: Maybe<&2, U32>, size: Maybe<&2, U32>, repeats: Maybe<&2, U32>, expected: Maybe<&2, U32>, first: Maybe<&2, U32>, warm: Maybe<&2, U32>, seed: Maybe<&2, U32>) -> Maybe<&2, Params>:
 	match kind size repeats expected first warm seed:
-		case Some{+k} Some{+n} Some{+r} Some{e} Some{f} Some{w} Some{s}:
-			construct(U32.is_le(k, 2) && U32.is_ge(n, 1) && U32.is_le(n, 8192) && U32.is_ge(r, 1) && U32.is_le(r, 1000000), k, n, r, e, f, w, s)
+		case Some{+k} Some{+n} Some{+r} Some{+e} Some{+f} Some{+w} Some{s}:
+			construct(U32.is_le(k, 2) && U32.is_ge(n, 1) && U32.is_le(n, 8192) && U32.is_le(r, 1000000) && (U32.is_ge(r, 1) || (U32.is_eq(e, f) && U32.is_eq(w, 0))), k, n, r, e, f, w, s)
 		case a b c d e f g:
 			None{}
 

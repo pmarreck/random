@@ -21,9 +21,10 @@ local function whole(value, lo, hi)
 	return value and value == math.floor(value) and value >= lo and value <= hi
 end
 assert(#arg == 7 and whole(kind,0,11) and whole(n,1,8192) and
-	whole(repeats,1,1000000) and whole(expected,0,4294967295) and
+	whole(repeats,0,1000000) and whole(expected,0,4294967295) and
 	whole(first,0,4294967295) and whole(warm,0,4294967295) and
-	whole(seed,0,4294967295), "kind size repeats batch-checksum first-checksum warm-checksum seed required")
+	whole(seed,0,4294967295) and (repeats > 0 or (expected == first and warm == 0)),
+	"kind size repeats batch-checksum first-checksum warm-checksum seed required")
 local template = drbg.new(blake3.hex_to_bin(string.format("%064x", seed)))
 local function work(source, hash)
 	return workload(source, kind, n, hash)
@@ -44,7 +45,8 @@ local function settle()
 	error("heap did not settle outside timing")
 end
 assert(batch(1) == first, "incorrect first work")
-io.write("READY\n"); io.flush()
+assert(io.write("READY\n")); assert(io.flush())
+if repeats == 0 then return end
 assert(batch(3) == warm, "incorrect warmup")
 local cpu, wall, position = {}, {}, nil
 for sample=1,7 do

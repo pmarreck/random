@@ -53,6 +53,13 @@ def warmed(valid: Bool, params: Model.Params) -> IO(Unit):
 		case True{}:
 			samples(7n, params, "", "")
 
+def after_ready(startup: Bool, +params: Model.Params) -> IO(Unit):
+	match startup:
+		case True{}:
+			IO.pure(Unit, Unit{})
+		case False{}:
+			warmed(Model.valid_result(Model.execute(params, 3), Model.warm(params)), params)
+
 def ready(valid: Bool, +params: Model.Params) -> IO(Unit):
 	match valid:
 		case False{}:
@@ -60,7 +67,7 @@ def ready(valid: Bool, +params: Model.Params) -> IO(Unit):
 		case True{}:
 			do IO<Unit>:
 				IO.print("READY")
-				warmed(Model.valid_result(Model.execute(params, 3), Model.warm(params)), params)
+				after_ready(U32.is_eq(Model.count(params), 0), params)
 
 def start(params: Maybe<&2, Model.Params>) -> IO(Unit):
 	match params:

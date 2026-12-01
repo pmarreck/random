@@ -1,5 +1,5 @@
 //! Verified-work comparison adapter; all generation goes through the public API.
-use randomr::{range, Drbg, Fixed, Geometric};
+use randomr::{Drbg, Fixed, Geometric, range};
 
 struct Parameters {
 	zero: Fixed,
@@ -146,7 +146,12 @@ fn main() {
 	let first: u32 = args[5].parse().unwrap();
 	let warm: u32 = args[6].parse().unwrap();
 	let seed: u32 = args[7].parse().unwrap();
-	assert!(kind <= 11 && (1..=8192).contains(&n) && (1..=1_000_000).contains(&repeats));
+	assert!(
+		kind <= 11
+			&& (1..=8192).contains(&n)
+			&& repeats <= 1_000_000
+			&& (repeats > 0 || (!oracle && expected == first && warm == 0))
+	);
 	let params = Parameters {
 		zero: Fixed::from_i64(0),
 		one: Fixed::from_i64(1),
@@ -173,6 +178,9 @@ fn main() {
 		"incorrect first work"
 	);
 	println!("READY");
+	if repeats == 0 {
+		return;
+	}
 	assert_eq!(batch(&mut source, &params, kind, n, &mut out, 3), warm);
 	let mut cpu = [0; 7];
 	let mut wall = [0; 7];
@@ -183,7 +191,10 @@ fn main() {
 		let c1 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
 		let w1 = clock(libc::CLOCK_MONOTONIC);
 		assert_eq!(result, expected, "incorrect timed work");
-		assert!(c1 > c0 && w1 > w0);
+		assert!(
+			c1 > c0 && w1 > w0,
+			"invalid clock interval: kind={kind} size={n} repeats={repeats} sample={sample} cpu={c0}..{c1} wall={w0}..{w1}"
+		);
 		cpu[sample] = (c1 - c0) / u64::from(repeats);
 		wall[sample] = (w1 - w0) / u64::from(repeats);
 		assert!(cpu[sample] > 0 && wall[sample] > 0);
@@ -200,5 +211,7 @@ fn main() {
 	let rss_bytes = rss_kib.checked_mul(1024).unwrap();
 	assert!(rss_bytes > 0);
 	let position = source.position();
-	println!("{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"optimized\",\"backend_build_mode\":\"Release\",\"allocator_coverage\":\"caller-owned output buffer; allocation counters unavailable; supplemental high-water RSS only\",\"rss_method\":\"Linux /proc/self/status VmHWM; supplemental approximate post-exec high water\",\"iterations\":{repeats},\"position\":\"{position}\",\"peak_rss_bytes\":{rss_bytes},\"rows\":[{{\"size\":{n},\"samples\":{{\"cpu_ns\":{cpu:?},\"wall_ns\":{wall:?}}}}}]}}");
+	println!(
+		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"optimized\",\"backend_build_mode\":\"Release\",\"allocator_coverage\":\"caller-owned output buffer; allocation counters unavailable; supplemental high-water RSS only\",\"rss_method\":\"Linux /proc/self/status VmHWM; supplemental approximate post-exec high water\",\"iterations\":{repeats},\"position\":\"{position}\",\"peak_rss_bytes\":{rss_bytes},\"rows\":[{{\"size\":{n},\"samples\":{{\"cpu_ns\":{cpu:?},\"wall_ns\":{wall:?}}}}}]}}"
+	);
 }

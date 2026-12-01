@@ -245,6 +245,16 @@ baseline changes or infer performance from emitted C alone. The final report
 must distinguish supported features, measured costs, proof coverage,
 development friction, unresolved gaps and recommendations.
 
+The startup metric measures time to the verified 1 KiB `READY` marker.
+Previously that command continued into seven short timing samples even though
+none contributed to the startup result. A Rust sample could return a
+nonpositive interval and fail the startup gate after emitting a valid marker.
+Startup now ends after checked readiness. The separate throughput smoke gate
+still checks exact two-work Zig/Rust output and cursor, all five measured
+adapters, wrong-work refusals and clock refusal, with at least 4,096 bytes or
+draws per measured interval. The profiling definitions and stored baselines
+are unchanged.
+
 ## Event-addressed RNG investigation
 
 The owner also requested review of `random-event-addressed-rng-brief.md`, a

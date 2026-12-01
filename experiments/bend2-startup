@@ -7,7 +7,8 @@ if [ "$size" != 1024 ] || [ "$seed" != 42 ]; then
 	exit 1
 fi
 # Frozen independently with production LuaJIT; checked by the bounded suite.
-args=(0 1024 1 4059481548 4059481548 2889067838 42)
+# Zero repeats denotes a verified startup probe, not a timing sample.
+args=(0 1024 0 4059481548 4059481548 0 42)
 case "$backend" in
 	bend-native-*) exec "$RANDOM_BEND_NATIVE_BENCH" "${args[@]}" ;;
 	bend-js-*) exec node --expose-gc experiments/bend2_js_bench.mjs "${args[@]}" ;;

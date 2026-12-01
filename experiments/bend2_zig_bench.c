@@ -109,7 +109,8 @@ int main(int argc,char **argv) {
 	const uint32_t kind=number(argv[1]),n=number(argv[2]),repeats=number(argv[3]);
 	const int oracle=strcmp(argv[4],"-")==0;
 	const uint32_t expected=oracle?0:number(argv[4]),first=number(argv[5]),warm=number(argv[6]),seed=number(argv[7]);
-	require(kind<=11 && n>=1 && n<=8192 && repeats>=1 && repeats<=1000000,"invalid arguments");
+	require(kind<=11 && n>=1 && n<=8192 && repeats<=1000000 &&
+		(repeats>0 || (!oracle && expected==first && warm==0)),"invalid arguments");
 	if (kind >= 3) {
 		zero = randomz_fixed_from_int(0); one = randomz_fixed_from_int(1);
 		rate = randomz_fixed_from_int(4); lambda = randomz_fixed_from_int(5); shape = randomz_fixed_from_int(3);
@@ -131,7 +132,10 @@ int main(int argc,char **argv) {
 		free(out);randomz_buffered_drbg_zeroize(&source);return 0;
 	}
 	require(batch(&source,kind,n,out,1)==first,"incorrect first work");
-	puts("READY"); fflush(stdout);
+	require(puts("READY")!=EOF && fflush(stdout)==0,"could not report readiness");
+	if(repeats==0) {
+		free(out);randomz_buffered_drbg_zeroize(&source);return 0;
+	}
 	require(batch(&source,kind,n,out,3)==warm,"incorrect warmup");
 	uint64_t cpu[7],wall[7];
 	for(unsigned sample=0;sample<7;sample++) {

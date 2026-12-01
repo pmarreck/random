@@ -26,11 +26,25 @@ assert.equal(notices.status,0,notices.stderr);
 const config=JSON.parse(readFileSync('profiling-bend2.json','utf8'));
 const names=config.cases.map(c=>c.name);
 const wanted=[];
+const adapters={
+	'bend-native':[process.env.RANDOM_BEND_NATIVE_BENCH],
+	'bend-js':['node','--expose-gc','experiments/bend2_js_bench.mjs'],
+	zig:[process.env.RANDOM_BEND_ZIG_BENCH],
+	rust:[process.env.RANDOM_BEND_RUST_BENCH],
+	luajit:['luajit','experiments/bend2_lua_bench.lua'],
+};
 for(const cores of [1,12]) for(const backend of ['bend-native','bend-js','zig','rust','luajit']) {
 	for(const kind of ['bytes','d6','wide']) for(const metric of ['cpu','wall']) wanted.push(`${backend}-${kind}-${metric}-${cores}`);
 	wanted.push(`${backend}-startup-${cores}`);
 	const startup=run('experiments/bend2-startup',[`${backend}-startup-${cores}`,1024,42]);
-	assert.equal(startup.status,0,startup.stderr);assert.ok(startup.stdout.startsWith('READY\n'));
+	assert.equal(startup.status,0,`${backend}: ${startup.stderr}`);
+	assert.equal(startup.stdout,'READY\n','startup must not measure post-READY throughput');
+}
+for (const [backend,[command,...prefix]] of Object.entries(adapters)) {
+	const wrong=4059481549; // Independent one-bit corruption of the 1 KiB fixture.
+	const refused=run(command,[...prefix,0,1024,0,wrong,wrong,0,42]);
+	assert.notEqual(refused.status,0,`${backend} announced readiness for wrong startup work`);
+	assert.equal(refused.stdout,'');
 }
 assert.deepEqual([...names].sort(),wanted.sort(),'complete profiling case classifier');
 assert.equal(new Set(names).size,names.length);
@@ -50,27 +64,26 @@ for(const kind of [0,1,2]) for(const n of [1,64]) {
 		const result=run('luajit',['experiments/bend2_expected.lua',kind,n,repeats,42]);
 		assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);
 	};
-	const expected=oracle(2),first=oracle(1),warm=oracle(3);
-	const args=[kind,n,2,expected.hash,first.hash,warm.hash,42];
+	const two=oracle(2),first=oracle(1),warm=oracle(3);
+	// The two-work check remains exact; timing uses enough independently
+	// checked work to resolve short CPU intervals without retrying them.
+	const timedRepeats=Math.max(2,Math.ceil(4096/n));
+	const expected=oracle(timedRepeats);
+	const args=[kind,n,timedRepeats,expected.hash,first.hash,warm.hash,42];
 	for(const command of [process.env.RANDOM_BEND_ZIG_BENCH,process.env.RANDOM_BEND_RUST_BENCH]) {
 		const result=run(command,[kind,n,2,'-',0,0,42]);
 		assert.equal(result.status,0,result.stderr);
-		assert.deepEqual(JSON.parse(result.stdout),expected,'continuous-stream oracle cursor/checksum');
+		assert.deepEqual(JSON.parse(result.stdout),two,'continuous-stream oracle cursor/checksum');
 	}
-	for(const [command,prefix] of [
-		[process.env.RANDOM_BEND_NATIVE_BENCH,[]],
-		[process.env.RANDOM_BEND_ZIG_BENCH,[]],
-		[process.env.RANDOM_BEND_RUST_BENCH,[]],
-		['node',['--expose-gc','experiments/bend2_js_bench.mjs']],
-		['luajit',['experiments/bend2_lua_bench.lua']],
-	]) {
+	for(const [command,...prefix] of Object.values(adapters)) {
 		const result=run(command,[...prefix,...args]);
 		assert.equal(result.status,0,`${command}: ${result.stderr}`);
 		const [ready,text,...extra]=result.stdout.trimEnd().split('\n');
 		assert.equal(ready,'READY');assert.equal(extra.length,0);
 		const data=JSON.parse(text);assert.equal(data.correct,true);
 		assert.equal(data.build_mode,config.identity.build_mode,'profiling engine build identity contract');
-		assert.equal(data.iterations,2);assert.equal(data.rows[0].size,n);
+		assert.equal(data.iterations,timedRepeats);assert.equal(data.rows[0].size,n);
+		if(data.position!==undefined) assert.equal(data.position,expected.position,'timed byte cursor');
 		for(const metric of ['cpu_ns','wall_ns']) {
 			assert.equal(data.rows[0].samples[metric].length,7);
 			assert.ok(data.rows[0].samples[metric].every(x=>Number.isSafeInteger(x)&&x>0));
