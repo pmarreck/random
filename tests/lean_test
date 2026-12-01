@@ -131,10 +131,13 @@ if [ "$parser_boundaries" != '[true, false, true, false, true, false, true, fals
 	exit 1
 fi
 
+# The image/dot/transport digests track the intentional quarter-tick layout.
+# Decode the independent LuaJIT raster (Kitty RGB) and Braille dot surface
+# when updating this fixture; the sampled-curve line must remain unchanged.
 chart_layers=$(printf '%s\n' \
 	'import Randoml' \
 	'open Randoml Randoml.Fixed' \
-	'def spec : Chart.Spec := { kind := .normal, first := fromInt 0, second := fromInt 1, title := "Normal", parameters := "mean=0,stddev=1", axis := "axis" }' \
+	'def spec : Chart.Spec := { kind := .normal, first := fromInt 0, second := fromInt 1, title := "Normal", parameters := "mean=0,stddev=1" }' \
 	'def digest (bytes : ByteArray) : String := toString (bytes.foldl (fun hash byte => (hash ^^^ byte.toUInt64) * 1099511628211) (14695981039346656037 : UInt64))' \
 	'#eval match Chart.model spec 8 with | some m => s!"{m.curve.xMin.m}:{m.curve.xMin.e}|{m.curve.xMax.m}:{m.curve.xMax.e}|{m.curve.heights.toList.map UInt16.toNat}|{m.discrete}" | none => "none"' \
 	'#eval match Chart.makeRaster spec with | some r => s!"{r.width}x{r.height}:{r.pixels.size}:" ++ digest (r.pixels.foldl ByteArray.push ByteArray.empty) | none => "none"' \
@@ -143,10 +146,10 @@ chart_layers=$(printf '%s\n' \
 	'#eval match Chart.makeRaster spec with | some r => digest (Chart.encodeKitty r false) ++ "|" ++ digest (Chart.encodeSixel r) | none => "none"' |
 	lake env lean --trust=0 /dev/stdin) || exit 1
 expected_chart_layers='"-4611686018427387904:2|4611686018427387904:2|[21, 1106, 15077, 55663, 55663, 15077, 1106, 21]|false"
-"336x144:48384:15115623636319838406"
-"96x32:3072:16785813062963462856"
-"6183335590743353336"
-"17286199084711079891|18445333760874898505"'
+"336x144:48384:14609930969905006598"
+"96x32:3072:5486646728196782246"
+"12082595873910521389"
+"15426845154842520459|16694655180912170877"'
 if [ "$chart_layers" != "$expected_chart_layers" ]; then
 	echo "Lean chart boundary fixture diverged:" >&2
 	echo "$chart_layers" >&2

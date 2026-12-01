@@ -19,7 +19,6 @@ local charts = {
 		key = "normal",
 		title = "Normal (Gaussian)",
 		parameters = "Reference shape: mu=0, sigma=1; integer output is rescaled to [start,end].",
-		axis = "Horizontal axis: value; vertical axis: relative probability density.",
 		xmin = -4, xmax = 4,
 		value = function(x) return math.exp(-0.5 * x * x) end,
 	},
@@ -27,7 +26,6 @@ local charts = {
 		key = "exponential",
 		title = "Exponential",
 		parameters = "Default shape: rate=1; --rate reshapes the horizontal scale.",
-		axis = "Horizontal axis: value; vertical axis: relative probability density.",
 		xmin = 0, xmax = 6,
 		value = function(x) return math.exp(-x) end,
 	},
@@ -35,7 +33,6 @@ local charts = {
 		key = "poisson",
 		title = "Poisson",
 		parameters = "Default shape: lambda=1; --lambda or --mean sets lambda.",
-		axis = "Horizontal axis: integer value; vertical axis: probability mass.",
 		xmin = 0, xmax = 8,
 		discrete = true,
 	},
@@ -43,7 +40,6 @@ local charts = {
 		key = "log_normal",
 		title = "Log-normal",
 		parameters = "Default shape: mu=0, sigma=1 in log space.",
-		axis = "Horizontal axis: value; vertical axis: relative probability density.",
 		xmin = 0, xmax = 5,
 		value = function(x)
 			if x <= 0 then return 0 end
@@ -55,7 +51,6 @@ local charts = {
 		key = "geometric",
 		title = "Geometric (failures before success)",
 		parameters = "Default shape: probability=0.5; --probability sets the success probability.",
-		axis = "Horizontal axis: failures before success; vertical axis: probability mass.",
 		xmin = 0, xmax = 12,
 		discrete = true,
 		value = function(x) return 0.5 ^ (x + 1) end,
@@ -64,7 +59,6 @@ local charts = {
 		key = "beta",
 		title = "Beta",
 		parameters = "Default shape: alpha=2, beta=2; --alpha and --beta[=B] reshape it.",
-		axis = "Horizontal axis: value from 0 to 1; vertical axis: relative probability density.",
 		xmin = 0, xmax = 1,
 		value = function(x) return 6 * x * (1 - x) end,
 	},
@@ -178,11 +172,11 @@ local function make_canvas(chart)
 	local canvas = new_canvas(WIDTH, HEIGHT)
 	for division = 1, 3 do
 		local y = TOP + (BOTTOM - TOP) * division / 4
+		local x = LEFT + (RIGHT - LEFT) * division / 4
 		line(canvas, LEFT, y, RIGHT, y, 1)
-	end
-	for division = 1, 5 do
-		local x = LEFT + (RIGHT - LEFT) * division / 6
 		line(canvas, x, TOP, x, BOTTOM, 1)
+		line(canvas, x, BOTTOM, x, BOTTOM + 4, 3)
+		line(canvas, LEFT - 4, y, LEFT, y, 3)
 	end
 	line(canvas, LEFT, TOP, LEFT, BOTTOM, 3)
 	line(canvas, LEFT, BOTTOM, RIGHT, BOTTOM, 3)
@@ -242,10 +236,10 @@ local function sixel_run(mask, count)
 	return pixel:rep(count)
 end
 
--- Encode the same four-colour canvas directly as SIXEL. The DCS framing is
+-- Encode the same four-color canvas directly as SIXEL. The DCS framing is
 -- deliberately added by each frontend so the generated table remains plain
--- ASCII and the renderer can save/restore the cursor around it. Every colour
--- paints a complete six-pixel band; unset bits are transparent, while colour
+-- ASCII and the renderer can save/restore the cursor around it. Every color
+-- paints a complete six-pixel band; unset bits are transparent, while color
 -- zero explicitly supplies the chart background.
 local function make_sixel(canvas)
 	local palette = {
@@ -323,6 +317,12 @@ local function make_braille(chart)
 	end
 	mark_line(1, 1, 1, BRAILLE_HEIGHT)
 	mark_line(1, BRAILLE_HEIGHT, BRAILLE_WIDTH, BRAILLE_HEIGHT)
+	for division = 1, 3 do
+		local x = 1 + (BRAILLE_WIDTH - 1) * division / 4
+		local y = 1 + (BRAILLE_HEIGHT - 1) * division / 4
+		mark_line(x, BRAILLE_HEIGHT - 2, x, BRAILLE_HEIGHT)
+		mark_line(1, y, 3, y)
+	end
 	if chart.discrete then
 		for _, point in ipairs(points) do
 			local x, y = map_point(chart, point, ymax, 1, BRAILLE_WIDTH, 1, BRAILLE_HEIGHT)
@@ -388,6 +388,12 @@ for _, chart in ipairs(charts) do
 	local canvas = make_canvas(chart)
 	chart.png_base64 = base64(make_png(canvas))
 	chart.sixel_data = make_sixel(canvas)
+	local low, high = chart.xmin, chart.xmax
+	local quarter = (high - low) / 4
+	chart.axis = ("Horizontal axis: %g to %g (ticks: %g, %g, %g).\n" ..
+		"Vertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
+		:format(low, high, low + quarter, low + 2 * quarter, low + 3 * quarter,
+			chart.discrete and "mass" or "density")
 	chart.fallback = make_braille(chart)
 end
 

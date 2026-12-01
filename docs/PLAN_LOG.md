@@ -113,3 +113,12 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Experimental Bend 2 backend] Measure optimized native/JS Bend against LuaJIT/Zig/Rust, preserving 78 observations and inconclusive outcomes without approving baselines or migrating consumers (done 2026-10-20 14:00 EDT; report: docs/reports/2026-10-20-bend2-evaluation.md).
 - [x] [Experimental Bend 2 backend] Add the native Bend C-FFI CLI with shared Bash/help/stream/six-way continuation expectations (this change; done 2026-10-20 19:35 EDT; report: docs/reports/2026-10-20-bend2-full-evaluation.md).
 - [x] [Experimental Bend 2 backend] Complete 216 sampler and 156 six-CLI performance cases, retaining all 403 observations including original timeouts and noisy outcomes without approving baselines (this change; done 2026-10-20 19:35 EDT; report: docs/reports/2026-10-20-bend2-full-evaluation.md).
+
+## Reconciled 2026-12-01
+
+- [x] [Integration and maintenance] Confirm the downstream `difz` benchmark dependency selects only `random-luajit`. Its repin and closure proof landed in `difz@8323413` and are recorded in that project's PLAN log. Its later streaming repin at `difz@5a476b5` kept the exact LuaJIT-only input assertion. No additional repin is needed.
+
+## Retired 2026-12-01
+
+- [x] [Experimental Bend 2 backend] Pin Bend 2.0.37 and implement independent seeded BLAKE3 bytes, checked chunk/resume behavior and signed bounded integers against frozen oracles; 45 suites passed (commit bc736a2; done 2026-10-20 13:10 EDT; context: docs/plan_context/bend2_evaluation.md).
+- [x] [Experimental Bend 2 backend] Check four executed Bend invariants with pinned-kernel verdicts and specification/implementation mutation controls (commit bc736a2 plus strengthened guards in this change; done 2026-10-20 14:00 EDT; context: docs/plan_context/bend2_evaluation.md).

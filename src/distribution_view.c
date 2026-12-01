@@ -1,5 +1,6 @@
 #include "distribution_view.h"
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -33,25 +34,71 @@ static const uint8_t palette[4][3] = {
 };
 
 static int make_curve(randomz_distribution distribution, randomz_fixed first,
-	randomz_fixed second, uint16_t *heights, size_t capacity, size_t *count,
-	bool *discrete)
+	randomz_fixed second, curve *sampled, size_t capacity)
 {
-	randomz_fixed x_min;
-	randomz_fixed x_max;
 	int status = randomz_distribution_curve(distribution, first, second,
-		heights, capacity, count, &x_min, &x_max);
+		sampled->heights, capacity, &sampled->count, &sampled->x_min, &sampled->x_max);
 	if (status != RANDOMZ_OK) return status;
-	*discrete = false;
+	sampled->discrete = false;
 	if (distribution == RANDOMZ_DISTRIBUTION_POISSON) {
 		int64_t minimum;
 		int64_t maximum;
-		if (randomz_fixed_to_int_trunc(x_min, &minimum) != RANDOMZ_OK ||
-			randomz_fixed_to_int_trunc(x_max, &maximum) != RANDOMZ_OK) {
+		if (randomz_fixed_to_int_trunc(sampled->x_min, &minimum) != RANDOMZ_OK ||
+			randomz_fixed_to_int_trunc(sampled->x_max, &maximum) != RANDOMZ_OK) {
 			return RANDOMZ_NUMERIC_ERROR;
 		}
-		*discrete = maximum - minimum + 1 <= (int64_t)capacity;
+		sampled->discrete = maximum - minimum + 1 <= (int64_t)capacity;
 	}
 	return RANDOMZ_OK;
+}
+
+/* Use a shared binary scale only when decimal labels would be unwieldy.
+ * Within the selected scale, ten-millionths fit exactly in 53 bits even
+ * after weighting by four. Round the resulting ticks to six places. */
+static int axis_units(randomz_fixed value, int32_t scale, int64_t *out)
+{
+	int64_t exponent = (int64_t)value.e - scale;
+	*out = 0;
+	if (value.m == 0 || exponent < -24) return RANDOMZ_OK;
+	value.e = (int32_t)exponent;
+	char text[32];
+	size_t length = 0;
+	int status = randomz_fixed_format(value, 7, text, sizeof(text), &length);
+	if (status != RANDOMZ_OK) return status;
+	for (size_t i = value.m < 0 ? 1 : 0; i < length; ++i) {
+		if (text[i] != '.') *out = *out * 10 + text[i] - '0';
+	}
+	if (value.m < 0) *out = -*out;
+	return RANDOMZ_OK;
+}
+
+static void tick_label(int64_t weighted, char out[32])
+{
+	uint64_t magnitude = ((uint64_t)(weighted < 0 ? -weighted : weighted) + 20) / 40;
+	int length = snprintf(out, 32, "%s%" PRIu64 ".%06" PRIu64,
+		weighted < 0 && magnitude != 0 ? "-" : "", magnitude / 1000000, magnitude % 1000000);
+	while (length > 0 && out[length - 1] == '0') out[--length] = '\0';
+	if (length > 0 && out[length - 1] == '.') out[length - 1] = '\0';
+}
+
+static int axis_legend(randomz_distribution distribution, const curve *sampled)
+{
+	randomz_fixed low = sampled->x_min, high = sampled->x_max;
+	int32_t scale = low.m == 0 ? high.e :
+		(high.m == 0 || low.e > high.e ? low.e : high.e);
+	if (scale >= -12 && scale <= 26) scale = 0;
+	int64_t a, b;
+	int status = axis_units(low, scale, &a);
+	if (status == RANDOMZ_OK) status = axis_units(high, scale, &b);
+	if (status != RANDOMZ_OK) return status;
+	char x[5][32];
+	for (int i = 0; i <= 4; ++i) tick_label((4 - i) * a + i * b, x[i]);
+	printf("Horizontal axis: %s to %s (ticks: %s, %s, %s)", x[0], x[4], x[1], x[2], x[3]);
+	if (scale != 0) printf("; multiply x labels by 2^%" PRId32, scale);
+	printf(".\nVertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).\n",
+		distribution == RANDOMZ_DISTRIBUTION_POISSON || distribution == RANDOMZ_DISTRIBUTION_GEOMETRIC
+			? "mass" : "density");
+	return ferror(stdout) ? -1 : RANDOMZ_OK;
 }
 
 static size_t canvas_index(size_t x, size_t y, size_t width)
@@ -97,8 +144,7 @@ static int map_y(uint16_t value, int top, int bottom)
 	return bottom - (int)(numerator / MAX_HEIGHT);
 }
 
-static int make_canvas(randomz_distribution distribution, randomz_fixed first,
-	randomz_fixed second, uint8_t **out)
+static int make_canvas(const curve *sampled, uint8_t **out)
 {
 	uint8_t *canvas = calloc(VIEW_WIDTH * VIEW_HEIGHT, 1);
 	if (canvas == NULL) return -1;
@@ -107,25 +153,25 @@ static int make_canvas(randomz_distribution distribution, randomz_fixed first,
 		draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
 			VIEW_LEFT, y, VIEW_RIGHT, y, 1);
 	}
-	for (int division = 1; division <= 5; ++division) {
-		int x = VIEW_LEFT + ((VIEW_RIGHT - VIEW_LEFT) * division + 3) / 6;
+	for (int division = 1; division <= 3; ++division) {
+		int x = map_x((size_t)division, 5, VIEW_LEFT, VIEW_RIGHT);
 		draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
 			x, VIEW_TOP, x, VIEW_BOTTOM, 1);
+		draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
+			x, VIEW_BOTTOM, x, VIEW_BOTTOM + 4, 3);
+		int y = map_x((size_t)division, 5, VIEW_TOP, VIEW_BOTTOM);
+		draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
+			VIEW_LEFT - 4, y, VIEW_LEFT, y, 3);
 	}
 	draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
 		VIEW_LEFT, VIEW_TOP, VIEW_LEFT, VIEW_BOTTOM, 3);
 	draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
 		VIEW_LEFT, VIEW_BOTTOM, VIEW_RIGHT, VIEW_BOTTOM, 3);
 
-	curve sampled;
-	int status = make_curve(distribution, first, second, sampled.heights,
-		sizeof(sampled.heights) / sizeof(sampled.heights[0]),
-		&sampled.count, &sampled.discrete);
-	if (status != RANDOMZ_OK) { free(canvas); return status; }
-	if (sampled.discrete) {
-		for (size_t i = 0; i < sampled.count; ++i) {
-			int x = map_x(i, sampled.count, VIEW_LEFT, VIEW_RIGHT);
-			int y = map_y(sampled.heights[i], VIEW_TOP, VIEW_BOTTOM);
+	if (sampled->discrete) {
+		for (size_t i = 0; i < sampled->count; ++i) {
+			int x = map_x(i, sampled->count, VIEW_LEFT, VIEW_RIGHT);
+			int y = map_y(sampled->heights[i], VIEW_TOP, VIEW_BOTTOM);
 			draw_line(canvas, VIEW_WIDTH, VIEW_HEIGHT,
 				x, VIEW_BOTTOM - 1, x, y, 3);
 			for (int oy = -2; oy <= 2; ++oy) {
@@ -140,9 +186,9 @@ static int make_canvas(randomz_distribution distribution, randomz_fixed first,
 		int previous_x = 0;
 		int previous_y = 0;
 		bool previous = false;
-		for (size_t i = 0; i < sampled.count; ++i) {
-			int x = map_x(i, sampled.count, VIEW_LEFT, VIEW_RIGHT);
-			int y = map_y(sampled.heights[i], VIEW_TOP, VIEW_BOTTOM);
+		for (size_t i = 0; i < sampled->count; ++i) {
+			int x = map_x(i, sampled->count, VIEW_LEFT, VIEW_RIGHT);
+			int y = map_y(sampled->heights[i], VIEW_TOP, VIEW_BOTTOM);
 			for (int fill_y = y + 1; fill_y < VIEW_BOTTOM; ++fill_y) {
 				set_pixel(canvas, VIEW_WIDTH, VIEW_HEIGHT, x, fill_y, 2);
 			}
@@ -287,24 +333,24 @@ static void write_utf8(uint32_t codepoint)
 	}
 }
 
-static int render_braille(randomz_distribution distribution,
-	randomz_fixed first, randomz_fixed second)
+static int render_braille(const curve *sampled)
 {
 	uint8_t dots[BRAILLE_WIDTH * BRAILLE_HEIGHT] = {0};
 	draw_line(dots, BRAILLE_WIDTH, BRAILLE_HEIGHT,
 		0, 0, 0, BRAILLE_HEIGHT - 1, 1);
 	draw_line(dots, BRAILLE_WIDTH, BRAILLE_HEIGHT,
 		0, BRAILLE_HEIGHT - 1, BRAILLE_WIDTH - 1, BRAILLE_HEIGHT - 1, 1);
-	uint16_t heights[BRAILLE_WIDTH];
-	size_t count = 0;
-	bool discrete = false;
-	int status = make_curve(distribution, first, second, heights,
-		BRAILLE_WIDTH, &count, &discrete);
-	if (status != RANDOMZ_OK) return status;
-	if (discrete) {
-		for (size_t i = 0; i < count; ++i) {
-			int x = map_x(i, count, 0, BRAILLE_WIDTH - 1);
-			int y = map_y(heights[i], 0, BRAILLE_HEIGHT - 1);
+	for (size_t division = 1; division <= 3; ++division) {
+		int x = map_x(division, 5, 0, BRAILLE_WIDTH - 1);
+		int y = map_x(division, 5, 0, BRAILLE_HEIGHT - 1);
+		draw_line(dots, BRAILLE_WIDTH, BRAILLE_HEIGHT, x, BRAILLE_HEIGHT - 3,
+			x, BRAILLE_HEIGHT - 1, 1);
+		draw_line(dots, BRAILLE_WIDTH, BRAILLE_HEIGHT, 0, y, 2, y, 1);
+	}
+	if (sampled->discrete) {
+		for (size_t i = 0; i < sampled->count; ++i) {
+			int x = map_x(i, sampled->count, 0, BRAILLE_WIDTH - 1);
+			int y = map_y(sampled->heights[i], 0, BRAILLE_HEIGHT - 1);
 			draw_line(dots, BRAILLE_WIDTH, BRAILLE_HEIGHT,
 				x, BRAILLE_HEIGHT - 2, x, y, 1);
 		}
@@ -312,9 +358,9 @@ static int render_braille(randomz_distribution distribution,
 		int previous_x = 0;
 		int previous_y = 0;
 		bool previous = false;
-		for (size_t i = 0; i < count; ++i) {
-			int x = map_x(i, count, 0, BRAILLE_WIDTH - 1);
-			int y = map_y(heights[i], 0, BRAILLE_HEIGHT - 1);
+		for (size_t i = 0; i < sampled->count; ++i) {
+			int x = map_x(i, sampled->count, 0, BRAILLE_WIDTH - 1);
+			int y = map_y(sampled->heights[i], 0, BRAILLE_HEIGHT - 1);
 			if (previous) draw_line(dots, BRAILLE_WIDTH, BRAILLE_HEIGHT,
 				previous_x, previous_y, x, y, 1);
 			previous_x = x;
@@ -346,13 +392,19 @@ static int render_braille(randomz_distribution distribution,
 int distribution_view_render(randomz_distribution distribution,
 	randomz_fixed first, randomz_fixed second, distribution_view_output output)
 {
-	if (output == DISTRIBUTION_VIEW_UTF8) {
-		return render_braille(distribution, first, second);
-	}
-	uint8_t *canvas = NULL;
-	int status = make_canvas(distribution, first, second, &canvas);
+	curve sampled;
+	size_t capacity = output == DISTRIBUTION_VIEW_UTF8 ? BRAILLE_WIDTH :
+		sizeof(sampled.heights) / sizeof(sampled.heights[0]);
+	int status = make_curve(distribution, first, second, &sampled, capacity);
 	if (status != RANDOMZ_OK) return status;
-	status = output == DISTRIBUTION_VIEW_KITTY ? render_kitty(canvas) : render_sixel(canvas);
-	free(canvas);
-	return status;
+	if (output == DISTRIBUTION_VIEW_UTF8) {
+		status = render_braille(&sampled);
+	} else {
+		uint8_t *canvas = NULL;
+		status = make_canvas(&sampled, &canvas);
+		if (status != RANDOMZ_OK) return status;
+		status = output == DISTRIBUTION_VIEW_KITTY ? render_kitty(canvas) : render_sixel(canvas);
+		free(canvas);
+	}
+	return status == RANDOMZ_OK ? axis_legend(distribution, &sampled) : status;
 }

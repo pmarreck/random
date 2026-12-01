@@ -278,3 +278,79 @@ and low-bit quality tests, structured/related-input cases, known-bad controls,
 multiple-testing discipline and explicit security labeling before a separate
 production decision. Existing seeded bytes and schema-3 continuation remain
 unchanged throughout the investigation.
+
+### Proposed v1
+
+Status: proposed for experiment. No production backend, CLI flag, or stream
+format change has been approved.
+
+#### Proposed contract
+
+In a deterministic simulation, drawing one extra value for entity A's drop
+should not change entity B's drop. Give each decision a stable identity
+assigned by the simulation, independent of traversal order or task scheduling.
+For example, assign the two drops separate IDs even if both happen in one tick.
+
+Start with one library operation: open a private byte stream at position zero
+for `(seed, namespace, event_id)`. Reuse the existing byte-source interface,
+range and nonlinear samplers, byte seeking, and position cap within each event.
+Rust `Drbg::from_state` and the Zig C ABI's
+`randomz_buffered_drbg_set_state` already admit a validated derived key and
+byte cursor. Keep key derivation inside the library, not the caller-facing API.
+
+Proposed v1 framing:
+
+- Seed: the same 32-byte seed material used by the existing deterministic API.
+- Namespace: 1–255 opaque bytes; callers version their application identity
+  schema in this namespace. No implicit case folding, Unicode normalization,
+  native struct serialization, or NUL termination.
+- Event ID: exactly 16 opaque bytes. For a numeric ID, the caller encodes an
+  unsigned 128-bit integer in big-endian order. For composite IDs, the caller
+  owns an injective fixed-width encoding and its uniqueness rules.
+- Master key: first 32 bytes of BLAKE3 derive-key with context
+  `random event-addressed master v1` and the 32-byte seed.
+- Event key: first 32 bytes of BLAKE3 keyed hashing of
+  `u8(namespace length) || namespace || event_id` under the master key.
+  Use the result as an already-derived empty-message XOF key, cursor 0.
+  Do not pass it through the sequential seed KDF again.
+- Invalid framing fails before changing caller-owned state. The same address
+  intentionally replays the same stream; there is no shared event registry.
+  Keep master and event keys private and wipe them under existing ownership
+  rules. A public seed remains predictable; an event ID contributes no entropy.
+
+An extra draw shifts later draws within the **same** event. If two decisions
+must survive each other's edits, assign two event IDs. Reordering, skipping,
+or moving events between workers preserves each addressed stream; it cannot
+undo changes to an event's own parameters or to application state. Existing
+sequential seeds, outputs, and schema-3 continuation are unchanged. Initial
+scope excludes new CLI flags, public key export, and a second state schema.
+
+#### How to decide
+
+1. First pin framed-byte fixtures, including embedded NUL, endianness and
+   maximum namespace length. Generate reference key/stream vectors independently
+   with the [official BLAKE3 implementation](https://github.com/BLAKE3-team/BLAKE3).
+   Gate replay, reorder, skip, extra draws, chunk/seek parity, parallel
+   scheduling, bad frame non-mutation, and existing sequential vectors.
+2. Benchmark the optimized streaming baseline, seek-and-draw for fixed-size
+   raw requests, per-draw keyed hashing, per-event keyed XOF, the brief's
+   four-round permutation, and [Random123 Philox](https://github.com/DEShawResearch/random123)
+   as a published noncryptographic comparator
+   ([paper](https://www.thesalmons.org/john/random123/papers/random123sc11.pdf)).
+   No fixed offset or stride is a general substitute for event isolation with
+   variable-consumption samplers. Measure setup/serialization separately and
+   as part of one-, eight-, and 64-draw event workloads. Include raw, bounded
+   uniform, and rejection-sampled paths, reordered and sparse event schedules,
+   and a rollback/replay case. Check output digests and exact draw accounting
+   outside timing; use the shared profiler's wall/CPU and one-/multi-core
+   cohorts. Compare within the same sampler and parameter shape.
+3. Before considering any noncryptographic candidate, retain raw full-word,
+   low-bit, adjacent/structured-ID, interleaved-stream and related-seed quality
+   runs with predeclared thresholds, sample sizes and known-bad controls.
+   A fixed-key bijection or a clean empirical battery does not establish
+   cryptographic security. If no speed gain matters end to end, keep the
+   existing cryptographic primitive only.
+
+Decision requested: qualify the keyed-BLAKE3 library experiment first, keeping
+fast sources as measured comparators, or defer the feature. A separate review
+and decision would be needed to expose a noncryptographic mode.

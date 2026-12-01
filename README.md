@@ -303,7 +303,12 @@ Geometric accepts `--probability P` (default `0.5`), including scientific and
 exact binary-power syntax such as `1e-20` and `2^-100`.
 Parameter options accept both `--name value` and `--name=value`. Distribution-qualified
 `--help` deliberately keeps showing the frozen default chart even when
-parameter tokens are also present.
+parameter tokens are also present. Both chart types show numerical axis bounds
+and quarter-span ticks. The vertical scale is relative to the plotted peak.
+Labels are rounded for readability; at extreme scales, the x-axis legend
+gives a common power-of-two multiplier. For example, `--exponential --rate 4
+--view --utf8` shows the same auto-scaled shape as rate 1 over a narrower
+domain, from 0 to 1.5 instead of 0 to 6.
 
 Uniform and range-scaled normal modes accept at most one atomic integer range:
 `M-N` and `M..N` include both endpoints, while Ruby-style `M...N` excludes N.

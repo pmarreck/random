@@ -1122,6 +1122,16 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.\n",
 			"A positional dN rolls an N-sided die by selecting uniformly from 1..N.\n",
 			"\n",
+			"Distribution charts:\n",
+			"  Add --help to a distribution for its default chart.\n",
+			"  Use --view to plot your parameters without generating samples.\n",
+			"  Charts choose a terminal format automatically; override it with\n",
+			"  --utf8 (or --utf8-graphics), --kitty, or --sixel.\n",
+			"  Examples:\n",
+			"    {program} --exponential --help\n",
+			"    {program} --exponential --rate 4 --view --utf8\n",
+			"    {program} --beta 3 --alpha 1 --view\n",
+			"\n",
 			"Distributions (mutually exclusive):\n",
 			"  (default)           Uniform distribution\n",
 			"  -n, --normalized    Normal (Gaussian) via Ziggurat\n",
@@ -1155,11 +1165,6 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"      --state-stdout  Append resumable state as the final stdout line\n",
 			"      --random-source PATH  Read entropy from PATH instead of the OS\n",
 			"      --no-wait       Use nonblocking getrandom; fail if the pool is not ready\n",
-			"      --kitty         Force Kitty graphics for a distribution help chart\n",
-			"      --sixel         Force Sixel graphics for a distribution help chart\n",
-			"      --utf8           Force the UTF-8 Braille distribution chart\n",
-			"      --utf8-graphics  Long alias for --utf8\n",
-			"      --view          Show only the selected distribution with supplied parameters\n",
 			"      --mean M        Set mean for normal/log-normal; Poisson lambda alias\n",
 			"      --stddev S      Set stddev for normal/log-normal\n",
 			"      --rate R        Set exponential rate\n",
@@ -1236,10 +1241,9 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 	let zero = Fixed::ZERO;
 	let one = Fixed::from_i64(1);
 	let two = Fixed::from_i64(2);
-	let (title, axis, first, second, parameters) = match options.mode {
+	let (title, first, second, parameters) = match options.mode {
 		Mode::Normal => (
 			"Normal (Gaussian)",
-			"Horizontal axis: mean +/- 4 standard deviations; vertical axis: relative probability density.",
 			options.mean.as_ref().map_or(zero, |value| value.0),
 			options.stddev.as_ref().map_or(one, |value| value.0),
 			format!(
@@ -1253,7 +1257,6 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 		),
 		Mode::Exponential => (
 			"Exponential",
-			"Horizontal axis: 0 to 6/rate; vertical axis: relative probability density.",
 			options.rate.as_ref().map_or(one, |value| value.0),
 			zero,
 			format!(
@@ -1263,7 +1266,6 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 		),
 		Mode::Geometric => (
 			"Geometric (failures before success)",
-			"Horizontal axis: failures from 0 to 6/probability; vertical axis: relative probability mass.",
 			options
 				.probability
 				.as_ref()
@@ -1283,7 +1285,6 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 			let parameter = options.lambda.as_ref().or(options.mean.as_ref());
 			(
 				"Poisson",
-				"Horizontal axis: lambda +/- 6*sqrt(lambda), clipped at zero; vertical axis: probability mass.",
 				parameter.map_or(one, |value| value.0),
 				zero,
 				format!(
@@ -1294,7 +1295,6 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 		}
 		Mode::LogNormal => (
 			"Log-normal",
-			"Horizontal axis: 0 to exp(mean + min(1.625*stddev, 20)); vertical axis: relative probability density.",
 			options.mean.as_ref().map_or(zero, |value| value.0),
 			options.stddev.as_ref().map_or(one, |value| value.0),
 			format!(
@@ -1308,7 +1308,6 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 		),
 		Mode::Beta => (
 			"Beta",
-			"Horizontal axis: value from 0 to 1; vertical axis: relative probability density.",
 			options.alpha.as_ref().map_or(two, |value| value.0),
 			options.beta.as_ref().map_or(two, |value| value.0),
 			format!(
@@ -1332,8 +1331,7 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 		second,
 		renderer,
 		&mut output,
-	)?;
-	writeln!(output, "{axis}").map_err(|_| "stdout write failed".to_owned())
+	)
 }
 
 fn distribution(mode: Mode) -> randomr::Distribution {

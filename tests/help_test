@@ -131,6 +131,17 @@ for renderer in --kitty --sixel; do
 	done
 done
 
+echo "Testing parameterized axis labels and chart transport across implementations..."
+compare_case "normal shifted across zero" --normalized --mean=3 --view --utf8
+compare_case "fractional exponential" --exponential --rate=2.5 --view --utf8
+compare_case "compressed Poisson" --poisson --lambda=1000 --view --utf8
+compare_case "tiny log-normal endpoint" --log-normal --mean=-100 --view --utf8
+compare_case "wide geometric" --geometric --probability=2^-100 --view --utf8
+compare_case "beta" --beta=3 --alpha=1 --view --utf8
+for renderer in --kitty --sixel; do
+	compare_case "exponential view via $renderer" --exponential --rate=4 --view "$renderer"
+done
+
 if [ "$fails" -ne 0 ]; then
 	echo "help test FAILED: $fails failure(s) across $checks comparisons" >&2
 	exit 1

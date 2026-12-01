@@ -3,6 +3,8 @@ use std::io::{self, IsTerminal, Write};
 
 use randomr::{Curve, Distribution, Error, Fixed};
 
+use crate::decimal::format_fixed;
+
 const VIEW_WIDTH: usize = 336;
 const VIEW_HEIGHT: usize = 144;
 const VIEW_LEFT: i32 = 17;
@@ -138,17 +140,87 @@ pub fn render(
 	renderer: Renderer,
 	output: &mut impl Write,
 ) -> Result<(), String> {
+	let capacity = if renderer == Renderer::Utf8 {
+		BRAILLE_WIDTH
+	} else {
+		(VIEW_RIGHT - VIEW_LEFT + 1) as usize
+	};
+	let (curve, discrete) =
+		sampled_curve(distribution, first, second, capacity).map_err(core_error)?;
+	let legend = axis_legend(distribution, &curve)?;
 	match renderer {
-		Renderer::Utf8 => render_braille(distribution, first, second, output),
+		Renderer::Utf8 => render_braille(&curve, discrete, output),
 		Renderer::Kitty | Renderer::Sixel => {
-			let canvas = make_canvas(distribution, first, second).map_err(core_error)?;
+			let canvas = make_canvas(&curve, discrete);
 			if renderer == Renderer::Kitty {
 				render_kitty(&canvas, output)
 			} else {
 				render_sixel(&canvas, output)
 			}
 		}
+	}?;
+	writeln!(output, "{legend}").map_err(|_| "stdout write failed".to_owned())
+}
+
+fn axis_units(value: Fixed, scale: i32) -> Result<i64, String> {
+	let exponent = i64::from(value.e()) - i64::from(scale);
+	if value.is_zero() || exponent < -24 {
+		return Ok(0);
 	}
+	let scaled = Fixed::from_parts(value.m(), exponent as i32).map_err(core_error)?;
+	format_fixed(scaled, 7)?
+		.replace('.', "")
+		.parse()
+		.map_err(|_| "chart axis formatting failed".to_owned())
+}
+
+fn tick_label(weighted: i64) -> String {
+	let magnitude = (weighted.unsigned_abs() + 20) / 40;
+	let sign = if weighted < 0 && magnitude != 0 {
+		"-"
+	} else {
+		""
+	};
+	let label = format!(
+		"{sign}{}.{:06}",
+		magnitude / 1_000_000,
+		magnitude % 1_000_000
+	);
+	label.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn axis_legend(distribution: Distribution, curve: &Curve) -> Result<String, String> {
+	let (low, high) = (curve.x_min, curve.x_max);
+	let exponent = match (low.is_zero(), high.is_zero()) {
+		(true, _) => high.e(),
+		(false, true) => low.e(),
+		(false, false) => low.e().max(high.e()),
+	};
+	let scale = if (-12..=26).contains(&exponent) {
+		0
+	} else {
+		exponent
+	};
+	let (a, b) = (axis_units(low, scale)?, axis_units(high, scale)?);
+	let [lo, q1, q2, q3, hi] =
+		std::array::from_fn(|i| tick_label((4 - i as i64) * a + i as i64 * b));
+	let factor = if scale == 0 {
+		String::new()
+	} else {
+		format!("; multiply x labels by 2^{scale}")
+	};
+	let kind = if matches!(
+		distribution,
+		Distribution::Poisson | Distribution::Geometric
+	) {
+		"mass"
+	} else {
+		"density"
+	};
+	Ok(format!(
+		"Horizontal axis: {lo} to {hi} (ticks: {q1}, {q2}, {q3}){factor}.\n\
+		 Vertical axis: relative probability {kind}, 0 to 1 (ticks: 0.25, 0.5, 0.75)."
+	))
 }
 
 fn core_error(error: Error) -> String {
@@ -229,7 +301,7 @@ fn draw_line(
 	}
 }
 
-fn make_canvas(distribution: Distribution, first: Fixed, second: Fixed) -> Result<Vec<u8>, Error> {
+fn make_canvas(curve: &Curve, discrete: bool) -> Vec<u8> {
 	let mut canvas = vec![0; VIEW_WIDTH * VIEW_HEIGHT];
 	for division in 1..=3 {
 		let y = VIEW_TOP + ((VIEW_BOTTOM - VIEW_TOP) * division + 2) / 4;
@@ -244,8 +316,9 @@ fn make_canvas(distribution: Distribution, first: Fixed, second: Fixed) -> Resul
 			1,
 		);
 	}
-	for division in 1..=5 {
-		let x = VIEW_LEFT + ((VIEW_RIGHT - VIEW_LEFT) * division + 3) / 6;
+	for division in 1..=3 {
+		let x = map_x(division, 5, VIEW_LEFT, VIEW_RIGHT);
+		let y = map_x(division, 5, VIEW_TOP, VIEW_BOTTOM);
 		draw_line(
 			&mut canvas,
 			VIEW_WIDTH,
@@ -256,6 +329,10 @@ fn make_canvas(distribution: Distribution, first: Fixed, second: Fixed) -> Resul
 			VIEW_BOTTOM,
 			1,
 		);
+		for dy in 0..=4 {
+			set_pixel(&mut canvas, VIEW_WIDTH, VIEW_HEIGHT, x, VIEW_BOTTOM + dy, 3);
+			set_pixel(&mut canvas, VIEW_WIDTH, VIEW_HEIGHT, VIEW_LEFT - dy, y, 3);
+		}
 	}
 	draw_line(
 		&mut canvas,
@@ -278,8 +355,6 @@ fn make_canvas(distribution: Distribution, first: Fixed, second: Fixed) -> Resul
 		3,
 	);
 
-	let capacity = (VIEW_RIGHT - VIEW_LEFT + 1) as usize;
-	let (curve, discrete) = sampled_curve(distribution, first, second, capacity)?;
 	if discrete {
 		for (index, value) in curve.heights.iter().copied().enumerate() {
 			let x = map_x(index, curve.heights.len(), VIEW_LEFT, VIEW_RIGHT);
@@ -316,15 +391,10 @@ fn make_canvas(distribution: Distribution, first: Fixed, second: Fixed) -> Resul
 			previous = Some((x, y));
 		}
 	}
-	Ok(canvas)
+	canvas
 }
 
-fn render_braille(
-	distribution: Distribution,
-	first: Fixed,
-	second: Fixed,
-	output: &mut impl Write,
-) -> Result<(), String> {
+fn render_braille(curve: &Curve, discrete: bool, output: &mut impl Write) -> Result<(), String> {
 	let mut dots = vec![0; BRAILLE_WIDTH * BRAILLE_HEIGHT];
 	draw_line(
 		&mut dots,
@@ -346,8 +416,22 @@ fn render_braille(
 		BRAILLE_HEIGHT as i32 - 1,
 		1,
 	);
-	let (curve, discrete) =
-		sampled_curve(distribution, first, second, BRAILLE_WIDTH).map_err(core_error)?;
+	let bottom = BRAILLE_HEIGHT as i32 - 1;
+	for division in 1..=3 {
+		let x = map_x(division, 5, 0, BRAILLE_WIDTH as i32 - 1);
+		let y = map_x(division, 5, 0, bottom);
+		for offset in 0..=2 {
+			set_pixel(
+				&mut dots,
+				BRAILLE_WIDTH,
+				BRAILLE_HEIGHT,
+				x,
+				bottom - offset,
+				1,
+			);
+			set_pixel(&mut dots, BRAILLE_WIDTH, BRAILLE_HEIGHT, offset, y, 1);
+		}
+	}
 	if discrete {
 		for (index, value) in curve.heights.iter().copied().enumerate() {
 			let x = map_x(index, curve.heights.len(), 0, BRAILLE_WIDTH as i32 - 1);

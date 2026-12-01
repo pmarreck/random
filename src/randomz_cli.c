@@ -464,6 +464,16 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.");
 	puts("A positional dN rolls an N-sided die by selecting uniformly from 1..N.");
 	puts("");
+	puts("Distribution charts:");
+	puts("  Add --help to a distribution for its default chart.");
+	puts("  Use --view to plot your parameters without generating samples.");
+	puts("  Charts choose a terminal format automatically; override it with");
+	puts("  --utf8 (or --utf8-graphics), --kitty, or --sixel.");
+	puts("  Examples:");
+	printf("    %s --exponential --help\n", program_name);
+	printf("    %s --exponential --rate 4 --view --utf8\n", program_name);
+	printf("    %s --beta 3 --alpha 1 --view\n", program_name);
+	puts("");
 	puts("Distributions (mutually exclusive):");
 	puts("  (default)           Uniform distribution");
 	puts("  -n, --normalized    Normal (Gaussian) via Ziggurat");
@@ -497,11 +507,6 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --state-stdout  Append resumable state as the final stdout line");
 	puts("      --random-source PATH  Read entropy from PATH instead of the OS");
 	puts("      --no-wait       Use nonblocking getrandom; fail if the pool is not ready");
-	puts("      --kitty         Force Kitty graphics for a distribution help chart");
-	puts("      --sixel         Force Sixel graphics for a distribution help chart");
-	puts("      --utf8           Force the UTF-8 Braille distribution chart");
-	puts("      --utf8-graphics  Long alias for --utf8");
-	puts("      --view          Show only the selected distribution with supplied parameters");
 	puts("      --mean M        Set mean for normal/log-normal; Poisson lambda alias");
 	puts("      --stddev S      Set stddev for normal/log-normal");
 	puts("      --rate R        Set exponential rate");
@@ -2338,42 +2343,35 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 	randomz_fixed first = zero;
 	randomz_fixed second = zero;
 	const char *title = NULL;
-	const char *axis = NULL;
 	switch (opts->dist) {
 	case DIST_NORMAL:
 		title = "Normal (Gaussian)";
 		first = opts->mean_set ? opts->mean : zero;
 		second = opts->stddev_set ? opts->stddev : one;
-		axis = "Horizontal axis: mean +/- 4 standard deviations; vertical axis: relative probability density.";
 		break;
 	case DIST_EXPONENTIAL:
 		title = "Exponential";
 		first = opts->rate_set ? opts->rate : one;
-		axis = "Horizontal axis: 0 to 6/rate; vertical axis: relative probability density.";
 		break;
 	case DIST_GEOMETRIC:
 		title = "Geometric (failures before success)";
 		first = opts->probability;
 		if (!opts->probability_set) randomz_geometric_probability_parse("0.5", 3, &first);
-		axis = "Horizontal axis: failures from 0 to 6/probability; vertical axis: relative probability mass.";
 		break;
 	case DIST_POISSON:
 		title = "Poisson";
 		first = opts->lambda_set ? opts->lambda :
 			(opts->mean_set ? opts->mean : one);
-		axis = "Horizontal axis: lambda +/- 6*sqrt(lambda), clipped at zero; vertical axis: probability mass.";
 		break;
 	case DIST_LOG_NORMAL:
 		title = "Log-normal";
 		first = opts->mean_set ? opts->mean : zero;
 		second = opts->stddev_set ? opts->stddev : one;
-		axis = "Horizontal axis: 0 to exp(mean + min(1.625*stddev, 20)); vertical axis: relative probability density.";
 		break;
 	case DIST_BETA:
 		title = "Beta";
 		first = opts->alpha_set ? opts->alpha : two;
 		second = opts->beta_set ? opts->beta : two;
-		axis = "Horizontal axis: value from 0 to 1; vertical axis: relative probability density.";
 		break;
 	case DIST_UNIFORM:
 	default:
@@ -2410,7 +2408,6 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		else print_errorf("supplied distribution parameters cannot be charted (status %d)", status);
 		return 1;
 	}
-	puts(axis);
 	if (fflush(stdout) == EOF || ferror(stdout)) {
 		print_error("stdout write failed");
 		return 1;

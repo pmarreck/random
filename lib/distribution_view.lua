@@ -258,20 +258,51 @@ local function map_y(value, top, bottom)
 		MAX_HEIGHT)
 end
 
+local function axis_units(value, scale)
+	local exponent = value[2] - scale
+	if value[1] == 0 or exponent < -24 then return 0 end
+	return tonumber((fx.tostring(value[1], exponent, 7):gsub("%.", "")))
+end
+
+local function tick_label(weighted)
+	-- Weighted ten-millionths stay within the exact integer range.
+	local units = math.floor((math.abs(weighted) + 20) / 40)
+	local sign = weighted < 0 and units ~= 0 and "-" or ""
+	local label = ("%s%d.%06d"):format(sign, math.floor(units / 1000000), units % 1000000)
+	return (label:gsub("0+$", ""):gsub("%.$", ""))
+end
+
+local function axis_legend(key, low, high)
+	local scale = low[1] == 0 and high[2] or
+		(high[1] == 0 and low[2] or math.max(low[2], high[2]))
+	if scale >= -12 and scale <= 26 then scale = 0 end
+	local a, b = axis_units(low, scale), axis_units(high, scale)
+	local x = {}
+	for i = 0, 4 do x[i] = tick_label((4 - i) * a + i * b) end
+	local factor = scale == 0 and "" or ("; multiply x labels by 2^%d"):format(scale)
+	local kind = (key == "poisson" or key == "geometric") and "mass" or "density"
+	return ("Horizontal axis: %s to %s (ticks: %s, %s, %s)%s.\n" ..
+		"Vertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
+		:format(x[0], x[4], x[1], x[2], x[3], factor, kind)
+end
+
 local function make_canvas(key, first, second)
 	local canvas = new_canvas(WIDTH, HEIGHT)
 	for division = 1, 3 do
 		local y = TOP + math.floor(((BOTTOM - TOP) * division + 2) / 4)
 		line(canvas, LEFT, y, RIGHT, y, 1)
 	end
-	for division = 1, 5 do
-		local x = LEFT + math.floor(((RIGHT - LEFT) * division + 3) / 6)
+	for division = 1, 3 do
+		local x = map_x(division, 5, LEFT, RIGHT)
+		local y = map_x(division, 5, TOP, BOTTOM)
 		line(canvas, x, TOP, x, BOTTOM, 1)
+		line(canvas, x, BOTTOM, x, BOTTOM + 4, 3)
+		line(canvas, LEFT - 4, y, LEFT, y, 3)
 	end
 	line(canvas, LEFT, TOP, LEFT, BOTTOM, 3)
 	line(canvas, LEFT, BOTTOM, RIGHT, BOTTOM, 3)
 
-	local heights, count, _, _, discrete = M.curve(key, first, second, RIGHT - LEFT + 1)
+	local heights, count, low, high, discrete = M.curve(key, first, second, RIGHT - LEFT + 1)
 	if discrete then
 		for i = 0, count - 1 do
 			local x = map_x(i, count, LEFT, RIGHT)
@@ -295,7 +326,7 @@ local function make_canvas(key, first, second)
 			previous_x, previous_y = x, y
 		end
 	end
-	return canvas
+	return canvas, low, high
 end
 
 local base64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -390,7 +421,13 @@ local function make_braille(key, first, second)
 	local dots = new_canvas(BRAILLE_WIDTH, BRAILLE_HEIGHT)
 	line(dots, 1, 1, 1, BRAILLE_HEIGHT, 1)
 	line(dots, 1, BRAILLE_HEIGHT, BRAILLE_WIDTH, BRAILLE_HEIGHT, 1)
-	local heights, count, _, _, discrete = M.curve(key, first, second, BRAILLE_WIDTH)
+	for division = 1, 3 do
+		local x = map_x(division, 5, 1, BRAILLE_WIDTH)
+		local y = map_x(division, 5, 1, BRAILLE_HEIGHT)
+		line(dots, x, BRAILLE_HEIGHT - 2, x, BRAILLE_HEIGHT, 1)
+		line(dots, 1, y, 3, y, 1)
+	end
+	local heights, count, low, high, discrete = M.curve(key, first, second, BRAILLE_WIDTH)
 	if discrete then
 		for i = 0, count - 1 do
 			local x = map_x(i, count, 1, BRAILLE_WIDTH)
@@ -427,15 +464,22 @@ local function make_braille(key, first, second)
 		end
 		rows[#rows + 1] = table.concat(row)
 	end
-	return table.concat(rows, "\n") .. "\n"
+	return table.concat(rows, "\n") .. "\n", low, high
 end
 
-function M.render(key, first, second, renderer)
-	if renderer == "utf8" then return make_braille(key, first, second) end
-	local canvas = make_canvas(key, first, second)
-	if renderer == "kitty" then return raw_rgb_base64(canvas) end
-	if renderer == "sixel" then return make_sixel(canvas) end
-	error("unknown chart renderer: " .. tostring(renderer))
+function M.render(key, first, second, renderer, with_axes)
+	local payload, low, high
+	if renderer == "utf8" then
+		payload, low, high = make_braille(key, first, second)
+	else
+		local canvas
+		canvas, low, high = make_canvas(key, first, second)
+		if renderer == "kitty" then payload = raw_rgb_base64(canvas)
+		elseif renderer == "sixel" then payload = make_sixel(canvas)
+		else error("unknown chart renderer: " .. tostring(renderer)) end
+	end
+	if with_axes then return payload, axis_legend(key, low, high) end
+	return payload
 end
 
 return M

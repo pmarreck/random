@@ -117,26 +117,22 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta probability : Op
         first := mean.map (·.value) |>.getD zero
         second := stddev.map (·.value) |>.getD one
         title := "Normal (Gaussian)"
-        parameters := s!"Parameters: mean={mean.map (·.text) |>.getD "0"}, stddev={stddev.map (·.text) |>.getD "1"}."
-        axis := "Horizontal axis: mean +/- 4 standard deviations; vertical axis: relative probability density." }
+        parameters := s!"Parameters: mean={mean.map (·.text) |>.getD "0"}, stddev={stddev.map (·.text) |>.getD "1"}." }
   | .exponential =>
       let rate := chooseParameter defaults rate
       { kind := .exponential, first := rate.map (·.value) |>.getD one, second := zero
         title := "Exponential"
-        parameters := s!"Parameters: rate={rate.map (·.text) |>.getD "1"}."
-        axis := "Horizontal axis: 0 to 6/rate; vertical axis: relative probability density." }
+        parameters := s!"Parameters: rate={rate.map (·.text) |>.getD "1"}." }
   | .poisson =>
       let parameter := if defaults then none else firstSome lambda mean
       { kind := .poisson, first := parameter.map (·.value) |>.getD one, second := zero
         title := "Poisson"
-        parameters := s!"Parameters: lambda={parameter.map (·.text) |>.getD "1"}."
-        axis := "Horizontal axis: lambda +/- 6*sqrt(lambda), clipped at zero; vertical axis: probability mass." }
+        parameters := s!"Parameters: lambda={parameter.map (·.text) |>.getD "1"}." }
   | .geometric =>
       let parameter := chooseParameter defaults probability
       { kind := .geometric, first := parameter.map (·.value) |>.getD (div one two), second := zero
         title := "Geometric (failures before success)"
-        parameters := s!"Parameters: probability={parameter.map (·.text) |>.getD "0.5"}."
-        axis := "Horizontal axis: failures from 0 to 6/probability; vertical axis: relative probability mass." }
+        parameters := s!"Parameters: probability={parameter.map (·.text) |>.getD "0.5"}." }
   | .logNormal =>
       let mean := chooseParameter defaults mean
       let stddev := chooseParameter defaults stddev
@@ -144,8 +140,7 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta probability : Op
         first := mean.map (·.value) |>.getD zero
         second := stddev.map (·.value) |>.getD one
         title := "Log-normal"
-        parameters := s!"Parameters: mean={mean.map (·.text) |>.getD "0"}, stddev={stddev.map (·.text) |>.getD "1"}."
-        axis := "Horizontal axis: 0 to exp(mean + min(1.625*stddev, 20)); vertical axis: relative probability density." }
+        parameters := s!"Parameters: mean={mean.map (·.text) |>.getD "0"}, stddev={stddev.map (·.text) |>.getD "1"}." }
   | .beta =>
       let alpha := chooseParameter defaults alpha
       let beta := chooseParameter defaults beta
@@ -153,10 +148,9 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta probability : Op
         first := alpha.map (·.value) |>.getD two
         second := beta.map (·.value) |>.getD two
         title := "Beta"
-        parameters := s!"Parameters: alpha={alpha.map (·.text) |>.getD "2"}, beta={beta.map (·.text) |>.getD "2"}."
-        axis := "Horizontal axis: value from 0 to 1; vertical axis: relative probability density." }
+        parameters := s!"Parameters: alpha={alpha.map (·.text) |>.getD "2"}, beta={beta.map (·.text) |>.getD "2"}." }
   | .uniform =>
-      { kind := .normal, first := zero, second := one, title := "", parameters := "", axis := "" }
+      { kind := .normal, first := zero, second := one, title := "", parameters := "" }
 
 def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := Id.run do
   let mut selected := if normalInvocation program then Mode.normal else .uniform
@@ -181,17 +175,20 @@ def printChart (arguments : Array ByteArray) (spec : Chart.Spec) (help : Bool) :
   let .ok renderer := rendererResult |
     return .error (match rendererResult with | .error message => message | _ => "renderer failed")
   let tmux ← envPresent "TMUX"
-  let rendered := match renderer with
-    | .kitty => Chart.makeRaster spec |>.map fun raster =>
-        Chart.encodeKittyPayload raster (Native.base64 (Chart.rawRgb raster)) tmux
-    | _ => Chart.render spec renderer tmux
-  let some bytes := rendered |
+  let some geometry := Chart.model spec (Chart.renderCapacity renderer) |
     return .error "supplied distribution parameters cannot be charted"
+  let some legend := Chart.axisLegend geometry | return .error "chart axis formatting failed"
+  let bytes := match renderer with
+    | .kitty =>
+        let raster := Chart.rasterize geometry
+        Chart.encodeKittyPayload raster (Native.base64 (Chart.rawRgb raster)) tmux
+    | .sixel => Chart.encodeSixel (Chart.rasterize geometry)
+    | .utf8 => Chart.encodeBraille (Chart.layoutDots geometry)
   let stdout ← IO.getStdout
   if help then writeBytes stdout "\n".toUTF8
   writeBytes stdout s!"Distribution: {spec.title}\n{spec.parameters}\n\n".toUTF8
   writeBytes stdout bytes
-  writeBytes stdout (spec.axis ++ "\n").toUTF8
+  writeBytes stdout (legend ++ "\n").toUTF8
   pure (.ok ())
 
 def embeddedKey : Mode → String
@@ -270,6 +267,16 @@ def helpText (program : String) : String :=
     "a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.",
     "A positional dN rolls an N-sided die by selecting uniformly from 1..N.",
     "",
+    "Distribution charts:",
+    "  Add --help to a distribution for its default chart.",
+    "  Use --view to plot your parameters without generating samples.",
+    "  Charts choose a terminal format automatically; override it with",
+    "  --utf8 (or --utf8-graphics), --kitty, or --sixel.",
+    "  Examples:",
+    s!"    {program} --exponential --help",
+    s!"    {program} --exponential --rate 4 --view --utf8",
+    s!"    {program} --beta 3 --alpha 1 --view",
+    "",
     "Distributions (mutually exclusive):",
     "  (default)           Uniform distribution",
     "  -n, --normalized    Normal (Gaussian) via Ziggurat",
@@ -303,11 +310,6 @@ def helpText (program : String) : String :=
     "      --state-stdout  Append resumable state as the final stdout line",
     "      --random-source PATH  Read entropy from PATH instead of the OS",
     "      --no-wait       Use nonblocking getrandom; fail if the pool is not ready",
-    "      --kitty         Force Kitty graphics for a distribution help chart",
-    "      --sixel         Force Sixel graphics for a distribution help chart",
-    "      --utf8           Force the UTF-8 Braille distribution chart",
-    "      --utf8-graphics  Long alias for --utf8",
-    "      --view          Show only the selected distribution with supplied parameters",
     "      --mean M        Set mean for normal/log-normal; Poisson lambda alias",
     "      --stddev S      Set stddev for normal/log-normal",
     "      --rate R        Set exponential rate",

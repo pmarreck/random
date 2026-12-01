@@ -585,15 +585,6 @@ local view_titles = {
 	beta = "Beta",
 }
 
-local view_axes = {
-	normal = "Horizontal axis: mean +/- 4 standard deviations; vertical axis: relative probability density.",
-	exponential = "Horizontal axis: 0 to 6/rate; vertical axis: relative probability density.",
-	poisson = "Horizontal axis: lambda +/- 6*sqrt(lambda), clipped at zero; vertical axis: probability mass.",
-	geometric = "Horizontal axis: failures from 0 to 6/probability; vertical axis: relative probability mass.",
-	log_normal = "Horizontal axis: 0 to exp(mean + min(1.625*stddev, 20)); vertical axis: relative probability density.",
-	beta = "Horizontal axis: value from 0 to 1; vertical axis: relative probability density.",
-}
-
 local function selected_distribution_key(options)
 	if options.normalized then return "normal" end
 	if options.exponential then return "exponential" end
@@ -635,7 +626,7 @@ end
 local function print_distribution_view(options)
 	local key, first, second, parameters = distribution_view_spec(options)
 	local renderer = chart_renderer()
-	local ok, payload = pcall(distribution_view.render, key, first, second, renderer)
+	local ok, payload, axis = pcall(distribution_view.render, key, first, second, renderer, true)
 	if not ok then
 		stderr_write("Error: supplied distribution parameters cannot be charted: " ..
 			tostring(payload) .. "\n")
@@ -663,7 +654,7 @@ local function print_distribution_view(options)
 	else
 		io.write(payload)
 	end
-	print(view_axes[key])
+	print(axis)
 end
 
 local function help_distribution(invocation)
@@ -714,6 +705,16 @@ local function print_help(invocation, distribution)
 	print("a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.")
 	print("A positional dN rolls an N-sided die by selecting uniformly from 1..N.")
 	print("")
+	print("Distribution charts:")
+	print("  Add --help to a distribution for its default chart.")
+	print("  Use --view to plot your parameters without generating samples.")
+	print("  Charts choose a terminal format automatically; override it with")
+	print("  --utf8 (or --utf8-graphics), --kitty, or --sixel.")
+	print("  Examples:")
+	print("    " .. invocation .. " --exponential --help")
+	print("    " .. invocation .. " --exponential --rate 4 --view --utf8")
+	print("    " .. invocation .. " --beta 3 --alpha 1 --view")
+	print("")
 	print("Distributions (mutually exclusive):")
 	print("  (default)           Uniform distribution")
 	print("  -n, --normalized    Normal (Gaussian) via Ziggurat")
@@ -747,11 +748,6 @@ local function print_help(invocation, distribution)
 	print("      --state-stdout  Append resumable state as the final stdout line")
 	print("      --random-source PATH  Read entropy from PATH instead of the OS")
 	print("      --no-wait       Use nonblocking getrandom; fail if the pool is not ready")
-	print("      --kitty         Force Kitty graphics for a distribution help chart")
-	print("      --sixel         Force Sixel graphics for a distribution help chart")
-	print("      --utf8           Force the UTF-8 Braille distribution chart")
-	print("      --utf8-graphics  Long alias for --utf8")
-	print("      --view          Show only the selected distribution with supplied parameters")
 	print("      --mean M        Set mean for normal/log-normal; Poisson lambda alias")
 	print("      --stddev S      Set stddev for normal/log-normal")
 	print("      --rate R        Set exponential rate")

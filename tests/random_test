@@ -137,6 +137,21 @@ test_random() {
 	help_long_output=$(random --help)
 	local help_long_status=$?
 
+	(( tests++ ))
+	local chart_help
+	chart_help=$(awk '/^Distribution charts:$/ { show=1; next }
+		/^Distributions \(mutually exclusive\):$/ { exit }
+		show { print }' <<<"$help_output")
+	if [[ "$chart_help" == *'--exponential --help'* ]] &&
+	   [[ "$chart_help" == *'--exponential --rate 4 --view --utf8'* ]] &&
+	   [[ "$chart_help" == *'--beta 3 --alpha 1 --view'* ]] &&
+	   [[ "$chart_help" == *'--kitty'* && "$chart_help" == *'--sixel'* ]]; then
+		echo "✓ Chart examples appear near the top of help"
+	else
+		echo "✗ Missing near-top distribution chart help and examples" >&2
+		(( fails++ ))
+	fi
+
 	if [ $help_status -eq 0 ] && echo "$help_output" | grep -q "Usage: random" && \
 	   grep -Fq 'Cryptographically secure random generator' <<<"$help_output" && \
 	   grep -Fq 'cross-platform-identical deterministic streams' <<<"$help_output" && \
@@ -203,6 +218,19 @@ test_random() {
 	   ! grep -Fq 'Distribution: Beta' <<<"$beta_view" ||
 	   ! grep -Fq 'Parameters: alpha=1, beta=3.' <<<"$beta_view" ||
 	   ! grep -Fq '⡇' <<<"$beta_view" || grep -Fq 'Usage:' <<<"$beta_view"; then
+		distribution_help_ok=0
+	fi
+	# These scales have exact quarter ticks. Changing the rate must relabel
+	# the x-axis without changing the auto-scaled plot itself.
+	local fast_view slow_view
+	fast_view=$(random --exponential --rate 4 --view --utf8)
+	slow_view=$(random --exponential --rate 0.25 --view --utf8)
+	if ! grep -Fxq 'Horizontal axis: 0 to 1.5 (ticks: 0.375, 0.75, 1.125).' <<<"$fast_view" ||
+	   ! grep -Fxq 'Horizontal axis: 0 to 24 (ticks: 6, 12, 18).' <<<"$slow_view" ||
+	   ! grep -Fxq 'Vertical axis: relative probability density, 0 to 1 (ticks: 0.25, 0.5, 0.75).' <<<"$fast_view" ||
+	   [ "$(sed -n '4,11p' <<<"$fast_view")" != "$(sed -n '4,11p' <<<"$slow_view")" ] ||
+	   ! grep -Fxq 'Horizontal axis: 0 to 6 (ticks: 1.5, 3, 4.5).' < <(random --exponential --help --utf8); then
+		echo "✗ Chart scale or quarter-tick labels are incorrect" >&2
 		distribution_help_ok=0
 	fi
 	for bad_view_args in \

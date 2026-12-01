@@ -1,4 +1,5 @@
 import Randoml.Curve
+import Randoml.Decimal
 
 namespace Randoml.Chart
 
@@ -17,7 +18,6 @@ structure Spec where
   second : Value
   title : String
   parameters : String
-  axis : String
 deriving BEq, Repr
 
 /-- Canonical normalized chart geometry, independent of an output encoding. -/
@@ -102,14 +102,52 @@ def model (spec : Spec) (capacity : Nat) : Option Model := do
     (toIntTrunc curve.xMax - toIntTrunc curve.xMin).toNat < capacity
   pure { spec, curve, discrete }
 
+def renderCapacity : Renderer → Nat
+  | .utf8 => brailleWidth
+  | .kitty | .sixel => (viewRight - viewLeft + 1).toNat
+
+private def axisUnits (value : Value) (scale : Int) : Option Int := do
+  let exponent := value.e - scale
+  if value.m = 0 ∨ exponent < -24 then return 0
+  let text ← Decimal.render { value with e := exponent } 7
+  (String.ofList (text.toList.filter (· != '.'))).toInt?
+
+private def tickLabel (weighted : Int) : String :=
+  let magnitude := (weighted.natAbs + 20) / 40
+  let sign := if weighted < 0 ∧ magnitude != 0 then "-" else ""
+  let fraction := toString (magnitude % 1000000)
+  let padded := String.ofList (List.replicate (6 - fraction.length) '0') ++ fraction
+  let trimmed := (padded.dropEndWhile (· == '0')).toString
+  let point := if trimmed.isEmpty then "" else "." ++ trimmed
+  s!"{sign}{magnitude / 1000000}{point}"
+
+def axisLegend (geometry : Model) : Option String := do
+  let low := geometry.curve.xMin
+  let high := geometry.curve.xMax
+  let exponent :=
+    if low.m = 0 then high.e else if high.m = 0 then low.e else max low.e high.e
+  let scale := if -12 ≤ exponent ∧ exponent ≤ 26 then 0 else exponent
+  let a ← axisUnits low scale
+  let b ← axisUnits high scale
+  let factor := if scale = 0 then "" else s!"; multiply x labels by 2^{scale}"
+  let kind := match geometry.spec.kind with
+    | .poisson | .geometric => "mass"
+    | _ => "density"
+  pure (s!"Horizontal axis: {tickLabel (4 * a)} to {tickLabel (4 * b)} " ++
+    s!"(ticks: {tickLabel (3 * a + b)}, {tickLabel (2 * a + 2 * b)}, {tickLabel (a + 3 * b)}){factor}.\n" ++
+    s!"Vertical axis: relative probability {kind}, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
+
 def rasterize (geometry : Model) : Raster := Id.run do
   let mut canvas := Array.replicate (viewWidth * viewHeight) 0
   for division in [1, 2, 3] do
     let y := viewTop + ((viewBottom - viewTop) * division + 2) / 4
     canvas := drawLine canvas viewWidth viewHeight viewLeft y viewRight y 1
-  for division in [1, 2, 3, 4, 5] do
-    let x := viewLeft + ((viewRight - viewLeft) * division + 3) / 6
+  for division in [1, 2, 3] do
+    let x := mapX division 5 viewLeft viewRight
+    let y := mapX division 5 viewTop viewBottom
     canvas := drawLine canvas viewWidth viewHeight x viewTop x viewBottom 1
+    canvas := drawLine canvas viewWidth viewHeight x viewBottom x (viewBottom + 4) 3
+    canvas := drawLine canvas viewWidth viewHeight (viewLeft - 4) y viewLeft y 3
   canvas := drawLine canvas viewWidth viewHeight
     viewLeft viewTop viewLeft viewBottom 3
   canvas := drawLine canvas viewWidth viewHeight
@@ -149,6 +187,12 @@ def layoutDots (geometry : Model) : DotGrid := Id.run do
   dots := drawLine dots brailleWidth brailleHeight
     0 (Int.ofNat brailleHeight - 1) (Int.ofNat brailleWidth - 1)
     (Int.ofNat brailleHeight - 1) 1
+  for division in [1, 2, 3] do
+    let bottom := Int.ofNat brailleHeight - 1
+    let x := mapX division 5 0 (Int.ofNat brailleWidth - 1)
+    let y := mapX division 5 0 bottom
+    dots := drawLine dots brailleWidth brailleHeight x (bottom - 2) x bottom 1
+    dots := drawLine dots brailleWidth brailleHeight 0 y 2 y 1
   let curve := geometry.curve
   if geometry.discrete then
     for index in [0:curve.heights.size] do
@@ -292,6 +336,6 @@ def render (spec : Spec) (renderer : Renderer) (tmux : Bool := false) : Option B
   | .sixel => return encodeSixel (← makeRaster spec)
 
 def anonymousSpec (kind : Curve.Kind) (first second : Value) : Spec :=
-  { kind, first, second, title := "", parameters := "", axis := "" }
+  { kind, first, second, title := "", parameters := "" }
 
 end Randoml.Chart
