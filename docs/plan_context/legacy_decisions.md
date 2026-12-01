@@ -102,13 +102,62 @@ The intended shared pipeline is semantic `Chart.Spec` → normalized canonical
 codecs. Terminal detection and writes remain at the I/O edge. Fixtures should
 identify which boundary disagrees, including compiled-native ESC framing tests.
 
-### Outstanding entropy assessment
+### Password-generator entropy assessment
 
-The old password-generator assessment has no matching note in the current inbox
-and no located completion evidence, so it remains open rather than being marked
-done. Its questions concern the OS-CSPRNG API, unbiased bounded rejection versus
-modulo sampling, the smallest stable uniform `[0, dictionary_size)` call, security
-differences from GNU `shuf --random-source=/dev/random`, and platform/fork/partial-
-read caveats. Answer with code/test evidence and a known-green commit, without
-changing dotfiles. True-random mode is the natural password-generation source;
-seeded output is unpredictable only with a high-entropy secret seed.
+For one uniform zero-based index into a nonempty dictionary, use the canonical
+Zig-backed command. Make the count explicit in scripts and abort on error:
+
+```bash
+index=$(random --true-random --count 1 "0...${dictionary_size}") || exit 1
+```
+
+`...` excludes the upper bound. Validate dictionary size before invoking the
+command; the maximum supported range cardinality is 2^53. Keep output out of
+shell tracing and logs. Do not furnish a seed, continuation, or custom random
+source. `--true-random` overrides seed environment variables and samples from
+the OS source; auto-seeded deterministic mode is not equivalent because it
+prints the replay seed to stderr.
+
+In [the Zig range implementation](../../src/randomz.zig#L151), spans up to 2^32
+consume a 32-bit word; larger spans consume a 64-bit word. Each path rejects
+the incomplete final residue block before reducing modulo the span, so each
+index has exactly the same multiplicity given a uniform source. A singleton
+needs no entropy. [The C frontend](../../src/randomz_cli.c) uses that public
+ABI, not a separate integer generator.
+
+[Backend selection](../../src/entropy_backend.h) uses `getrandom` on Linux and
+the Solaris/illumos source selectors, `arc4random_buf` on macOS and selected
+BSDs, and `BCryptGenRandom` with the system-preferred flag on Windows. The
+generic Unix branch uses `getentropy`. This describes dispatch, not execution
+on all those platforms. On Linux the default `getrandom` waits for readiness,
+retries `EINTR`, and fills the remainder after a positive short read. It falls
+back to `/dev/urandom` only on `ENOSYS`; `--no-wait` instead errors if the
+pool is unavailable or uninitialized. The explicit-file/read fallback fills
+the request or fails on EOF/read error; it never substitutes clock data or
+zeros. See [Linux getrandom(2)](https://man7.org/linux/man-pages/man2/getrandom.2.html)
+and [Microsoft's CNG guidance](https://learn.microsoft.com/windows/win32/secbp).
+
+Each new CLI process asks its OS provider; it does not inherit a Random
+user-space DRBG in the recommended mode. An embedded caller must not reuse a
+copied or fork-inherited seeded context, buffer, or buffered `FILE` entropy
+stream; obtain fresh OS randomness in the child. OpenBSD specifically documents
+[fork reseeding for arc4random](https://man.openbsd.org/arc4random.3); do not
+infer that every caller-owned or foreign libc provider has the same guarantee.
+
+With a trusted, initialized kernel source and the same range, GNU
+`shuf --random-source=/dev/random -i "0-$((dictionary_size-1))" -n 1` is
+also a sound choice. The difference here is direct OS API use where available,
+portable backend selection, and an explicit exclusive endpoint, not a claim
+that the same distribution has stronger entropy. The Linux
+[`random(4)` manual](https://man7.org/linux/man-pages/man4/random.4.html)
+documents the legacy device semantics and early-boot distinction. The
+[GNU Coreutils manual](https://www.gnu.org/software/coreutils/manual/coreutils.html)
+documents the inclusive `shuf` range and external-source exhaustion behavior.
+
+Evidence: `3edfc5e` passed the full 51-suite Linux gate, which includes backend
+selection, C ABI, shared CLI bounds, and deterministic entropy-error controls.
+A direct Linux Zig/C probe also verified one OS-backed index in `0...3`,
+rejected a scripted `0xffffffff` before accepting `0x00000002`, and failed
+with no index when a two-byte pipe could not fill the four-byte draw. Those
+fixtures test logic and failure handling, not the quality of the kernel CSPRNG.
+No password tool or dotfile was changed.
