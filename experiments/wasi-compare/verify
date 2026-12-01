@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Both WASI guests must perform the same public-API work as the Lua oracle.
+set -u
+set -o pipefail
+if [ "$#" -ne 2 ]; then
+	printf 'usage: %s zig.wasm rust.wasm\n' "$0" >&2
+	exit 2
+fi
+zig_guest=$(realpath -e -- "$1") || exit 1
+rust_guest=$(realpath -e -- "$2") || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+
+cases=(
+	'0 0 1 42'
+	'0 64 1 42'
+	'0 8192 7 42'
+	'3 128 16 42'
+	'5 128 16 17'
+	'8 128 4 123'
+)
+for spec in "${cases[@]}"; do
+	read -r -a args <<< "$spec"
+	expected=$(luajit experiments/bend2_expected.lua "${args[@]}") || exit 1
+	if [[ "$expected" != '{"hash":'*',"position":"'*'"}' ]]; then
+		printf 'invalid Lua oracle result: %s\n' "$expected" >&2
+		exit 1
+	fi
+	for guest in "$zig_guest" "$rust_guest"; do
+		actual=$(wasmtime run -C cache=n "$guest" "${args[@]}") || exit 1
+		if [ "$actual" != "$expected" ]; then
+			printf '%s %s: expected %s, got %s\n' "${guest##*/}" "$spec" "$expected" "$actual" >&2
+			exit 1
+		fi
+	done
+done
+for guest in "$zig_guest" "$rust_guest"; do
+	if wasmtime run -C cache=n "$guest" 5 8193 1 42 >/dev/null 2>&1; then
+		printf '%s accepted an oversized request\n' "${guest##*/}" >&2
+		exit 1
+	fi
+done
+printf 'WASI work/cursor parity: %d Lua oracle cases agreed on both guests\n' "${#cases[@]}"
