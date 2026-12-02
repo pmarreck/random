@@ -240,6 +240,12 @@ resume_case "Weibull (fractional shape)" text 4 11 --weibull=0.5 --scale=2.5
 resume_case "Pareto (fractional shape)" text 4 11 --pareto=1.125 --scale=3
 resume_case "Zipf (padded block rejection)" text 4 11 --zipf=0.875 --ranks=1048576
 resume_case "Zipf (encoded sampled ranks)" hex 4 11 --zipf=1.5 --ranks=59 --binaryoutput --hex
+resume_case "Binomial (beta split)" text 4 11 --binomial=625 --probability=0.27
+resume_case "Binomial (no-read endpoint)" text 4 11 --binomial=625 --probability=0
+resume_case "Binomial (sampled bytes)" hex 4 11 --binomial=19 --probability=0.3 --binaryoutput --hex
+resume_case "Cauchy (location/scale)" text 4 11 --cauchy --location=-2 --scale=3
+resume_case "Student-t (nonintegral degrees)" text 4 11 --student-t=7.5 --scale=0.5
+resume_case "Student-t (sampled bytes)" hex 4 11 --student-t=2.5 --scale=1.25 --binaryoutput --hex
 resume_case "direct binary" hex 67 173 --binaryoutput --hex
 resume_case "sampled binary" hex 17 41 --binaryoutput --hex 64..192
 resume_case "exponential binary" hex 4 11 --binaryoutput --hex --exponential --rate 2.5

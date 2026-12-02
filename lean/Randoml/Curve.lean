@@ -1,5 +1,7 @@
 import Randoml.Distribution
 import Randoml.Geometric
+import Randoml.Binomial
+import Randoml.StudentT
 
 namespace Randoml.Curve
 
@@ -19,6 +21,9 @@ inductive Kind
   | weibull
   | pareto
   | zipf
+  | binomial
+  | cauchy
+  | studentT
 deriving BEq, Repr
 
 structure Samples where
@@ -268,6 +273,49 @@ private def zipf (shape ranks : Value) (capacity : Nat) : Option Samples := do
     pure values.toArray
   pure { heights, xMin := fromInt 1, xMax := ranks }
 
+private def binomial (trials p : Value) (capacity : Nat) : Option Samples := do
+  let n := toIntTrunc trials
+  let one := fromInt 1
+  if n < 0 ∨ n.toNat > Randoml.Binomial.maxTrials ∨ compare trials (fromInt n) != 0 ∨
+     p.m < 0 ∨ compare p one > 0 ∨ !exponentIn p (-1000000) 0 then return ← none
+  if n == 0 ∨ p.m == 0 ∨ compare p one == 0 then
+    let x := if compare p one == 0 then trials else Value.zero
+    return { heights := #[65535], xMin := x, xMax := x }
+  let q := sub one p
+  let mode := min n (toIntTrunc (mul (fromInt (n+1)) p))
+  let root ← sqrt? (mul (mul trials p) q)
+  let radius := toIntTrunc (mul (fromInt 6) root) + 1
+  let minimum := max 0 (mode - radius)
+  let maximum := min n (mode + radius)
+  let count := min capacity (maximum - minimum + 1).toNat
+  let odds := div p q
+  let initial := (List.range (mode - minimum).toNat).foldl (fun probability i =>
+    let current := mode - Int.ofNat i
+    mul probability (div (fromInt current) (mul (fromInt (n - current + 1)) odds))) one
+  let denominator := count - 1
+  let (_, _, heights) := (List.range count).foldl (fun (current, probability, heights) i =>
+    let target := minimum + Int.ofNat ((i * (maximum - minimum).toNat + denominator / 2) / denominator)
+    let next := (List.range (target - current).toNat).foldl (fun probability offset =>
+      let k := current + Int.ofNat offset + 1
+      if k == mode then one
+      else mul probability (div (mul (fromInt (n - k + 1)) odds) (fromInt k))) probability
+    (target, next, heights.push (height next))) (minimum, initial, #[])
+  pure { heights, xMin := fromInt minimum, xMax := fromInt maximum }
+
+private def studentT (degrees scale location : Value) (count : Nat) : Option Samples := do
+  if !decide (StudentT.ParametersValid degrees scale location) then return ← none
+  let one := fromInt 1
+  let six := fromInt 6
+  let radius := add six (div six degrees)
+  let power := neg (div (add degrees one) (fromInt 2))
+  let last := Int.ofNat (count-1)
+  let heights ← (List.range count).mapM fun i => do
+    let t := mul radius (div (fromInt (Int.ofNat (2*i) - last)) (fromInt last))
+    let logarithm ← ln? (add one (div (mul t t) degrees))
+    pure (height (← exp? (mul power logarithm)))
+  let spread := mul radius scale
+  pure { heights := heights.toArray, xMin := sub location spread, xMax := add location spread }
+
 def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples := do
   if count < 2 ∨ maxSamples < count then none else pure ()
   match kind with
@@ -284,5 +332,8 @@ def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples :
   | .weibull => weibull first second count
   | .pareto => pareto first second count
   | .zipf => zipf first second count
+  | .binomial => binomial first second count
+  | .cauchy => studentT (fromInt 1) second first count
+  | .studentT => studentT first second Value.zero count
 
 end Randoml.Curve

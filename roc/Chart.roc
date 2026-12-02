@@ -4,7 +4,7 @@ import Geometric
 # Canonical chart geometry: integer relative heights, exact axis bounds and
 # a stem-rendering hint. Terminal, pixels and encodings live elsewhere.
 Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.{
-	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull, Pareto, Zipf]
+	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull, Pareto, Zipf, Binomial, Cauchy, StudentT]
 
 	heights : Chart -> List(U16)
 	heights = |model| model.heights
@@ -77,8 +77,68 @@ Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.
 				pareto(first, second, capacity)
 			}
 			Zipf => zipf(first, second, capacity)
+			Binomial => binomial(first, second, capacity)
+			Cauchy => student_t(one, second, first, capacity)
+			StudentT => student_t(first, second, Fixed.zero, capacity)
 		}
 	}
+}
+
+binomial : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+binomial = |trials, p, capacity| {
+	n = trials.to_int_trunc()
+	if n < 0 or n > 2097152 or !trials.is_eq(Fixed.from_int(n)) or p.parts().0 < 0 or p.compare(one) > 0 return Err(Invalid)
+	check_parameter(p, -1000000, 0, Bool.False)?
+	if n == 0 or p.is_zero() or p.is_eq(one) {
+		x = if p.is_eq(one) trials else Fixed.zero
+		return Ok({ heights: [65535], x_min: x, x_max: x, discrete: Bool.True })
+	}
+	q = one.sub(p)?
+	mid = Fixed.from_int(n + 1).mul(p)?.to_int_trunc()
+	mode = if mid < n mid else n
+	radius = six.mul(trials.mul(p)?.mul(q)?.sqrt()?)?.to_int_trunc() + 1
+	minimum = if mode > radius mode - radius else 0
+	maximum = if mode + radius < n mode + radius else n
+	span = (maximum - minimum).to_u64_wrap()
+	count = if span + 1 < capacity span + 1 else capacity
+	odds = p.div(q)?
+	var $probability = one
+	var $current = mode
+	while $current > minimum {
+		ratio = Fixed.from_int($current).div(Fixed.from_int(n - $current + 1).mul(odds)?)?
+		$probability = $probability.mul(ratio)?
+		$current = $current - 1
+	}
+	var $heights = []
+	den = count - 1
+	for i in 0 ..< count {
+		target = minimum + ((i * span + den / 2) / den).to_i64_wrap()
+		while $current < target {
+			$current = $current + 1
+			$probability = if $current == mode one else
+				$probability.mul(Fixed.from_int(n - $current + 1).mul(odds)?.div(Fixed.from_int($current))?)?
+		}
+		$heights = $heights.append(height($probability)?)
+	}
+	Ok({ heights: $heights, x_min: Fixed.from_int(minimum), x_max: Fixed.from_int(maximum), discrete: span < capacity })
+}
+
+student_t : Fixed, Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+student_t = |degrees, scale, location, count| {
+	check_parameter(degrees, 0, 20, Bool.True)?
+	check_parameter(scale, -20, 20, Bool.True)?
+	check_parameter(location, -1000000, 20, Bool.False)?
+	radius = six.add(six.div(degrees)?)?
+	power = degrees.add(one)?.div(two)?.neg()
+	last = (count - 1).to_i64_wrap()
+	var $heights = []
+	for i in 0 ..< count {
+		t = radius.mul(Fixed.from_int(2 * i.to_i64_wrap() - last).div(Fixed.from_int(last))?)?
+		log = one.add(t.mul(t)?.div(degrees)?)?.ln()?
+		$heights = $heights.append(height(power.mul(log)?.exp()?)?)
+	}
+	spread = radius.mul(scale)?
+	Ok({ heights: $heights, x_min: location.sub(spread)?, x_max: location.add(spread)?, discrete: Bool.False })
 }
 
 pareto : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])

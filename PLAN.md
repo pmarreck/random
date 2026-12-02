@@ -9,7 +9,6 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Canonical cross-platform build architecture
 
-- [x] Make every CLI's one-line --about identify its actual PF and applicable ABI variant, ignoring conflicting runtime target variables for compiled outputs (commit db8bdac; done 2026-10-23 17:07 EDT).
 
 ## Event-addressed RNG investigation
 
@@ -19,7 +18,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 - [x] Execute native macOS ARM64 and Windows AMD64 publication and resource lookup, including Windows copy/DLL adjacency on a case-insensitive filesystem; 86 installed CLI tests passed on each (commit 688890e; done 2026-12-01 13:39 EST).
 - [ ] Execute native Windows ARM64 copy publication, DLL placement and installed self-tests; cross-build evidence is not native execution.
-- [ ] Execute the Roc CLI/C ABI on native aarch64 Linux and extend official-platform packaging beyond Linux before widening runtime support claims.
+- [ ] Extend official Roc packaging beyond Linux and execute the installed CLI/C ABI there; native Linux ARM64 CLI/C ABI passed at 78dde45 (GitHub Actions run 46978398521).
 - [ ] Produce and execute Solaris/illumos and DragonFly artifacts before claiming runtime support; source selectors alone are not execution evidence.
 - [x] Build and measure equivalent Zig/Rust WASI probes. Answer: Rust led on bulk DRBG bytes, Zig led on the measured nonlinear samplers and had the smaller probe; retain the existing Zig reactor (context: docs/plan_context/wasi_comparison.md; commit 6084bf8; done 2026-12-01 14:07 EST).
 
@@ -27,7 +26,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 - [x] Expose `--gamma` across all six backends, reusing the Marsaglia-Tsang sampler with no beta stream change; cover exact cursor parity, charts, analytic CDF checks and benchmarks (this change; done 2026-12-01 19:02 EST).
 - [x] Add `--weibull` for lifetime and latency models across six backends, with a four-byte draw, shape/scale charts and analytic CDF checks (this change; done 2026-12-02 15:43 EST).
-- [ ] Add `--pareto` and discrete `--zipf` for heavy-tailed values/frequencies.
+- [x] Add `--pareto` and discrete `--zipf` across all six backends; 52 suites, 3,048 continuation checks, 50,000 samples per parameter set, and benchmark digest parity passed (commit 0f5890a; done 2026-12-02 17:25 EST).
 - [ ] Add discrete `--binomial` count distributions.
 - [ ] Add outlier-heavy `--cauchy` and `--student-t` distributions.
 - [ ] Add fuzzing-oriented `--edge-biased` integers concentrated on zero, ±1, both bounds, powers of two, and powers-of-two ±1.

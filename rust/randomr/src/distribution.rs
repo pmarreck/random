@@ -236,6 +236,52 @@ pub fn beta(
 	x.div(x.add(y)?)
 }
 
+pub(crate) fn check_student_parameters(
+	degrees: Fixed,
+	scale: Fixed,
+	location: Fixed,
+) -> Result<(), Error> {
+	if !degrees.is_valid()
+		|| !scale.is_valid()
+		|| !location.is_valid()
+		|| degrees.m() <= 0
+		|| scale.m() <= 0
+	{
+		return Err(Error::InvalidArgument);
+	}
+	if !degrees.exponent_in(0, 20)
+		|| !scale.exponent_in(-20, 20)
+		|| !location.exponent_in(-1_000_000, 20)
+	{
+		return Err(Error::Numeric);
+	}
+	Ok(())
+}
+
+/// Draw a Student-t variate. Degrees must be in `[1,2^21)`, and scale and
+/// location are validated before any source reads. The standard-normal
+/// variate precedes the independent unit-rate Gamma in the byte stream.
+pub fn student_t(
+	source: &mut impl ByteSource,
+	degrees: Fixed,
+	scale: Fixed,
+	location: Fixed,
+) -> Result<Fixed, Error> {
+	check_student_parameters(degrees, scale, location)?;
+	let z = crate::ziggurat::normal(source)?;
+	let shape = Fixed::from_parts(degrees.m(), degrees.e() - 1)?;
+	let unit_gamma = gamma_unit(source, shape)?;
+	if unit_gamma.m() <= 0 {
+		return Err(Error::Numeric);
+	}
+	location.add(scale.mul(z.div(unit_gamma.div(shape)?.sqrt()?)?)?)
+}
+
+/// Draw a location/scale Cauchy variate using the Student-t(1) construction.
+pub fn cauchy(source: &mut impl ByteSource, location: Fixed, scale: Fixed) -> Result<Fixed, Error> {
+	student_t(source, Fixed::from_i64(1), scale, location)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

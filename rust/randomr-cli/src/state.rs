@@ -72,7 +72,9 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				| "rate" | "scale"
 				| "lambda" | "p"
 				| "alpha" | "beta"
-				| "shape" | "ranks" | "precision"
+				| "shape" | "ranks"
+				| "trials" | "df"
+				| "location" | "precision"
 				| "binary" | "encoding"
 				| "delim"
 		) {
@@ -104,6 +106,9 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				"weibull" => Mode::Weibull,
 				"pareto" => Mode::Pareto,
 				"zipf" => Mode::Zipf,
+				"binomial" => Mode::Binomial,
+				"cauchy" => Mode::Cauchy,
+				"student-t" => Mode::StudentT,
 				_ => return Err("state distribution is unsupported".to_owned()),
 			};
 			options.mode_count = usize::from(options.mode != Mode::Uniform);
@@ -179,12 +184,21 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				inherit_fixed(&mut options.mean, &mut args, "mean")?;
 				inherit_fixed(&mut options.lambda, &mut args, "lambda")?;
 			}
-			Mode::Geometric => {
+			Mode::Geometric | Mode::Binomial => {
 				if options.probability.is_none() {
 					if let Some(text) = take_optional_string(&mut args, "p")? {
-						let value = randomr::Geometric::parse_probability(&text)
-							.map_err(|_| "state p is invalid".to_owned())?;
+						let value = crate::options::parse_probability(&text)
+							.filter(|p| options.mode == Mode::Binomial || !p.is_zero())
+							.ok_or("state p is invalid")?;
 						options.probability = Some((value, text));
+					}
+				}
+				if options.mode == Mode::Binomial && options.trials.is_none() {
+					if let Some(text) = take_optional_string(&mut args, "trials")? {
+						options.trials = Some(
+							crate::options::parse_trials(&text)
+								.ok_or("state trials are invalid")?,
+						);
 					}
 				}
 			}
@@ -209,6 +223,14 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 						);
 					}
 				}
+			}
+			Mode::Cauchy => {
+				inherit_fixed(&mut options.location, &mut args, "location")?;
+				inherit_fixed(&mut options.scale, &mut args, "scale")?;
+			}
+			Mode::StudentT => {
+				inherit_fixed(&mut options.shape, &mut args, "df")?;
+				inherit_fixed(&mut options.scale, &mut args, "scale")?;
 			}
 			Mode::Uniform => {}
 		}

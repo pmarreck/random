@@ -453,6 +453,122 @@ def zipf_checked(+shape: Fixed.Fixed, +ranks: Fixed.Fixed, +capacity: Nat) -> Re
 		valid : Bool = U32.is_le(n, 1048576) && Bool.not(Fixed.less(ranks, exact) || Fixed.less(exact, ranks) || Fixed.less(Fixed.small(2), shape))
 		Count.guard(Chart, valid, u => zipf_chart(shape, ranks, U32.to_nat(n), capacity))
 
+type Bin is Data:
+	Bin{n: Nat, mode: Nat, odds: Fixed.Fixed}
+
+def bin_down(fuel: Nat, +k: Nat, +params: Bin, probability: Fixed.Fixed) -> Result<&2, &2, U32, Fixed.Fixed>:
+	match fuel:
+		case 0n:
+			Done{probability}
+		case 1n+rest:
+			match params:
+				case Bin{+n, +mode, +odds}:
+					do Result<&2, &2, U32, Fixed.Fixed>:
+						weighted : Fixed.Fixed <- Fixed.mul(Fixed.small(U32.from_nat(Nat.add(Nat.sub(n, k), 1n))), odds)
+						factor : Fixed.Fixed <- Fixed.div(Fixed.small(U32.from_nat(k)), weighted)
+						next : Fixed.Fixed <- Fixed.mul(probability, factor)
+						bin_down(rest, Nat.sub(k, 1n), Bin{n, mode, odds}, next)
+
+def bin_step(+k: Nat, n: Nat, mode: Nat, odds: Fixed.Fixed, probability: Fixed.Fixed) -> Result<&2, &2, U32, Fixed.Fixed>:
+	Fixed.branch(Result<&2, &2, U32, Fixed.Fixed>, Nat.is_eq(k, mode), u => Done{Fixed.one()}, u => (
+		do Result<&2, &2, U32, Fixed.Fixed>:
+			weighted : Fixed.Fixed <- Fixed.mul(Fixed.small(U32.from_nat(Nat.add(Nat.sub(n, k), 1n))), odds)
+			factor : Fixed.Fixed <- Fixed.div(weighted, Fixed.small(U32.from_nat(k)))
+			Fixed.mul(probability, factor)
+	))
+
+def bin_up(fuel: Nat, +k: Nat, +params: Bin, probability: Fixed.Fixed) -> Result<&2, &2, U32, Fixed.Fixed>:
+	match fuel:
+		case 0n:
+			Done{probability}
+		case 1n+rest:
+			match params:
+				case Bin{+n, +mode, +odds}:
+					do Result<&2, &2, U32, Fixed.Fixed>:
+						next : Fixed.Fixed <- bin_step(k, n, mode, odds, probability)
+						bin_up(rest, Nat.add(k, 1n), Bin{n, mode, odds}, next)
+
+def bin_heights(fuel: Nat, +index: Nat, +span: Nat, +den: Nat, +lo: Nat, +current: Nat, +params: Bin, probability: Fixed.Fixed) -> Result<&2, &2, U32, List<&2, U32>>:
+	match fuel:
+		case 0n:
+			Done{Nil{}}
+		case 1n+rest:
+			do Result<&2, &2, U32, List<&2, U32>>:
+				+target : Nat = Nat.add(lo, Nat.div(Nat.add(Nat.mul(index, span), Nat.div(den, 2n)), den))
+				+next : Fixed.Fixed <- bin_up(Nat.sub(target, current), Nat.add(current, 1n), params, probability)
+				h : U32 <- height(next)
+				tail : List<&2, U32> <- bin_heights(rest, Nat.add(index, 1n), span, den, lo, target, params, next)
+				return Con{h, tail}
+
+def bin_curve(+n: Nat, trials: Fixed.Fixed, +p: Fixed.Fixed, +capacity: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		+q : Fixed.Fixed <- Fixed.sub(Fixed.one(), p)
+		variate : Fixed.Fixed <- Fixed.mul(trials, p)
+		variance : Fixed.Fixed <- Fixed.mul(variate, q)
+		root : Fixed.Fixed <- Fixed.sqrt(variance)
+		spread : Fixed.Fixed <- Fixed.mul(Fixed.small(6), root)
+		center : Fixed.Fixed <- Fixed.mul(Fixed.small(U32.from_nat(Nat.add(n, 1n))), p)
+		+raw_mode : Nat = U32.to_nat(Decimal.exponent_low(Fixed.to_int_trunc(center)))
+		+mode : Nat = Fixed.branch(Nat, Nat.is_lt(raw_mode, n), u => raw_mode, u => n)
+		+radius : Nat = Nat.add(U32.to_nat(Decimal.exponent_low(Fixed.to_int_trunc(spread))), 1n)
+		+minimum : Nat = Nat.sub(mode, radius)
+		+edge : Nat = Nat.add(mode, radius)
+		+maximum : Nat = Fixed.branch(Nat, Nat.is_lt(edge, n), u => edge, u => n)
+		+span : Nat = Nat.sub(maximum, minimum)
+		+total : Nat = Nat.add(span, 1n)
+		+discrete : Bool = Nat.is_le(total, capacity)
+		+count : Nat = Fixed.branch(Nat, discrete, u => total, u => capacity)
+		odds : Fixed.Fixed <- Fixed.div(p, q)
+		+params : Bin = Bin{n, mode, odds}
+		probability : Fixed.Fixed <- bin_down(Nat.sub(mode, minimum), mode, params, Fixed.one())
+		heights : List<&2, U32> <- bin_heights(count, 0n, span, Nat.sub(count, 1n), minimum, minimum, params, probability)
+		return Chart{heights, Fixed.small(U32.from_nat(minimum)), Fixed.small(U32.from_nat(maximum)), discrete}
+
+def binomial_checked(+trials: Fixed.Fixed, +p: Fixed.Fixed, +capacity: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		+n : U32 = Decimal.exponent_low(Fixed.to_int_trunc(trials))
+		+exact : Fixed.Fixed = Fixed.small(n)
+		valid : Bool = U32.is_le(n, 2097152) && Bool.not(Fixed.less(trials, exact) || Fixed.less(exact, trials)
+			|| Fixed.is_negative(p) || Fixed.less(Fixed.one(), p))
+		ok : Unit <- Count.guard(Unit, valid, u => valid_parameter(p, 4293967296, 0, False{}))
+		+certain : Bool = Bool.not(Fixed.less(p, Fixed.one()))
+		Fixed.branch(Result<&2, &2, U32, Chart>, certain || U32.is_eq(n, 0) || Fixed.is_zero(p), u =>
+			Done{Chart{Con{65535, Nil{}},
+				Fixed.branch(Fixed.Fixed, certain, v => trials, v => Fixed.zero()),
+				Fixed.branch(Fixed.Fixed, certain, v => trials, v => Fixed.zero()), True{}}},
+			u => bin_curve(U32.to_nat(n), trials, p, capacity))
+
+def student_heights(fuel: Nat, +index: Nat, +den: Nat, +df: Fixed.Fixed, +radius: Fixed.Fixed, +power: Fixed.Fixed) -> Result<&2, &2, U32, List<&2, U32>>:
+	match fuel:
+		case 0n:
+			Done{Nil{}}
+		case 1n+rest:
+			do Result<&2, &2, U32, List<&2, U32>>:
+				numerator : Fixed.Fixed <- Fixed.from_int(Core.u64_sub(Count.nat_wide(Nat.mul(index, 2n)), Count.nat_wide(den)))
+				part : Fixed.Fixed <- Fixed.div(numerator, Fixed.small(U32.from_nat(den)))
+				+t : Fixed.Fixed <- Fixed.mul(radius, part)
+				square : Fixed.Fixed <- Fixed.mul(t, t)
+				relative_square : Fixed.Fixed <- Fixed.div(square, df)
+				base : Fixed.Fixed <- Fixed.add(Fixed.one(), relative_square)
+				h : U32 <- power_height(base, power)
+				tail : List<&2, U32> <- student_heights(rest, Nat.add(index, 1n), den, df, radius, power)
+				return Con{h, tail}
+
+def student_checked(+df: Fixed.Fixed, +scale: Fixed.Fixed, +location: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		a : Unit <- valid_parameter(df, 0, 20, True{})
+		b : Unit <- valid_parameter(scale, 4294967276, 20, True{})
+		c : Unit <- valid_parameter(location, 4293967296, 20, False{})
+		tail : Fixed.Fixed <- Fixed.div(Fixed.small(6), df)
+		+radius : Fixed.Fixed <- Fixed.add(Fixed.small(6), tail)
+		degrees_plus_one : Fixed.Fixed <- Fixed.add(df, Fixed.one())
+		power : Fixed.Fixed <- Fixed.div(degrees_plus_one, Fixed.small(2))
+		heights : List<&2, U32> <- student_heights(count, 0n, Nat.sub(count, 1n), df, radius, power)
+		+span : Fixed.Fixed <- Fixed.mul(radius, scale)
+		lo : Fixed.Fixed <- Fixed.sub(location, span)
+		hi : Fixed.Fixed <- Fixed.add(location, span)
+		return Chart{heights, lo, hi, False{}}
+
 def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
 	Count.guard(Chart, Fixed.valid(a) && Fixed.valid(b) && Nat.is_ge(count, 2n) && Nat.is_le(count, 4096n), u =>
 		Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 1), u => normal_checked(a, b, count),
@@ -462,6 +578,9 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 8), u => weibull_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 9), u => pareto_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 10), u => zipf_checked(a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 11), u => binomial_checked(a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 12), u => student_checked(Fixed.one(), b, a, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 13), u => student_checked(a, b, Fixed.zero(), count),
 		u => Count.guard(Chart, Fixed.is_zero(b), u =>
 			Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 2), u => (
 				do Result<&2, &2, U32, Chart>:
@@ -475,4 +594,4 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 				do Result<&2, &2, U32, Chart>:
 					prepared : Geometric.Prepared <- Geometric.prepare(a)
 					geometric(a, count)
-			), u => Fail{1}))))))))))))
+			), u => Fail{1})))))))))))))))

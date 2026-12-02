@@ -38,6 +38,8 @@ enum {
 	RANDOMZ_DISTRIBUTION_WEIBULL = 8,
 	RANDOMZ_DISTRIBUTION_PARETO = 9,
 	RANDOMZ_DISTRIBUTION_ZIPF = 10,
+	RANDOMZ_DISTRIBUTION_BINOMIAL = 11, RANDOMZ_DISTRIBUTION_CAUCHY = 12,
+	RANDOMZ_DISTRIBUTION_STUDENT_T = 13,
 	RANDOMZ_BATCH_AUTO = 0, RANDOMZ_BATCH_SCALAR = 1, RANDOMZ_BATCH_SIMD = 2
 };
 #define randomz_uniform randomb_uniform
@@ -52,6 +54,9 @@ enum {
 #define randomz_zipf_plan randomb_zipf_plan
 #define randomz_zipf_prepare randomb_zipf_prepare
 #define randomz_zipf randomb_zipf
+#define randomz_binomial randomb_binomial
+#define randomz_student_t randomb_student_t
+#define randomz_cauchy randomb_cauchy
 #define randomz_range randomb_range
 #define randomz_normal_int randomb_normal_int
 #define randomz_geometric randomb_geometric

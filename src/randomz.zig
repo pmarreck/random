@@ -9,6 +9,7 @@ const fixed_simd = @import("fixed_simd");
 const ziggurat = @import("ziggurat.zig");
 pub const geometric = @import("geometric.zig");
 pub const power_laws = @import("power_laws.zig");
+pub const binomial = @import("binomial.zig");
 
 const Blake3 = std.crypto.hash.Blake3;
 const kdf_context = "random drbg 2026-08-04 v1";
@@ -68,6 +69,9 @@ const Distribution = enum(c_int) {
     weibull = 8,
     pareto = 9,
     zipf = 10,
+    binomial = 11,
+    cauchy = 12,
+    student_t = 13,
 };
 
 const RngError = error{
@@ -115,7 +119,7 @@ const Source = struct {
         };
     }
 
-    fn u32be(self: Source) RngError!u32 {
+    pub fn u32be(self: Source) RngError!u32 {
         var bytes_out: [4]u8 = undefined;
         try self.bytes(&bytes_out);
         return (@as(u32, bytes_out[0]) << 24) |
@@ -357,6 +361,15 @@ fn beta(
     const x = try gamma(source, alpha);
     const y = try gamma(source, beta_parameter);
     return fixed.div(x, fixed.add(x, y));
+}
+
+fn studentT(source: Source, degrees: fixed.Fixed, scale: fixed.Fixed, location: fixed.Fixed) RngError!fixed.Fixed {
+    const z = try ziggurat.normal(source);
+    const shape: fixed.Fixed = .{ .m = degrees.m, .e = degrees.e - 1 };
+    const unit_gamma = try gamma(source, shape);
+    if (unit_gamma.m <= 0) return error.NumericError;
+    const denominator = fixed.sqrt(fixed.div(unit_gamma, shape));
+    return fixed.add(location, fixed.mul(scale, fixed.div(z, denominator)));
 }
 
 fn curveFraction(index: usize, denominator: usize) fixed.Fixed {
@@ -658,6 +671,59 @@ fn zipfCurve(shape: fixed.Fixed, ranks: usize, output: []u16, written: *usize, x
     written.* = count;
     x_min.* = Fixed.fromInternal(fixed.fromInt(1));
     x_max.* = Fixed.fromInternal(fixed.fromInt(@intCast(ranks)));
+}
+
+fn binomialCurve(n: i64, p: fixed.Fixed, output: []u16, written: *usize, x_min: *Fixed, x_max: *Fixed) void {
+    const one = fixed.fromInt(1);
+    const certain = fixed.cmp(p, one) == 0;
+    if (n == 0 or p.m == 0 or certain) {
+        x_min.* = Fixed.fromInternal(fixed.fromInt(if (certain) n else 0));
+        x_max.* = x_min.*;
+        output[0] = 65535;
+        written.* = 1;
+        return;
+    }
+    const q = fixed.sub(one, p);
+    const mode = @min(n, fixed.toIntTrunc(fixed.mul(fixed.fromInt(n + 1), p)));
+    const radius = fixed.toIntTrunc(fixed.mul(fixed.fromInt(6), fixed.sqrt(fixed.mul(fixed.mul(fixed.fromInt(n), p), q)))) + 1;
+    const minimum = @max(0, mode - radius);
+    const maximum = @min(n, mode + radius);
+    const count = @min(@as(usize, @intCast(maximum - minimum + 1)), output.len);
+    const odds = fixed.div(p, q);
+    var probability = one;
+    var current = mode;
+    while (current > minimum) : (current -= 1) {
+        probability = fixed.mul(probability, fixed.div(fixed.fromInt(current), fixed.mul(fixed.fromInt(n - current + 1), odds)));
+    }
+    const span: u64 = @intCast(maximum - minimum);
+    const denominator: u64 = @intCast(count - 1);
+    for (output[0..count], 0..) |*height, i| {
+        const target = minimum + @as(i64, @intCast((@as(u64, i) * span + denominator / 2) / denominator));
+        while (current < target) {
+            current += 1;
+            probability = if (current == mode) one else fixed.mul(probability, fixed.div(fixed.mul(fixed.fromInt(n - current + 1), odds), fixed.fromInt(current)));
+        }
+        height.* = curveHeight(probability);
+    }
+    x_min.* = Fixed.fromInternal(fixed.fromInt(minimum));
+    x_max.* = Fixed.fromInternal(fixed.fromInt(maximum));
+    written.* = count;
+}
+
+fn studentTCurve(degrees: fixed.Fixed, scale: fixed.Fixed, location: fixed.Fixed, heights: []u16, x_min: *Fixed, x_max: *Fixed) void {
+    const one = fixed.fromInt(1);
+    const six = fixed.fromInt(6);
+    const radius = fixed.add(six, fixed.div(six, degrees));
+    const power = fixed.neg(fixed.div(fixed.add(degrees, one), fixed.fromInt(2)));
+    const span: i64 = @intCast(heights.len - 1);
+    for (heights, 0..) |*height, i| {
+        const t = fixed.mul(radius, fixed.div(fixed.fromInt(@as(i64, @intCast(2 * i)) - span), fixed.fromInt(span)));
+        const score = fixed.mul(power, fixed.ln(fixed.add(one, fixed.div(fixed.mul(t, t), degrees))));
+        height.* = curveHeight(fixed.exp(score));
+    }
+    const spread = fixed.mul(radius, scale);
+    x_min.* = Fixed.fromInternal(fixed.sub(location, spread));
+    x_max.* = Fixed.fromInternal(fixed.add(location, spread));
 }
 
 pub export fn randomz_drbg_init(
@@ -1137,6 +1203,33 @@ pub export fn randomz_zipf(fill: ?FillFn, context: ?*anyopaque, prepared: ?*cons
     return @intFromEnum(Status.ok);
 }
 
+pub export fn randomz_binomial(fill: ?FillFn, context: ?*anyopaque, trials: u32, probability: Fixed, out: ?*i64) callconv(.c) c_int {
+    if (!validFixed(probability)) return errorStatus(error.InvalidArgument);
+    const output = out orelse return errorStatus(error.InvalidArgument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    output.* = binomial.sample(source, beta, trials, probability.internal()) catch |err| return errorStatus(err);
+    return @intFromEnum(Status.ok);
+}
+
+fn checkStudentParams(degrees: Fixed, scale: Fixed, location: Fixed) RngError!void {
+    if (!validFixed(degrees) or !validFixed(scale) or !validFixed(location) or
+        degrees.m <= 0 or scale.m <= 0) return error.InvalidArgument;
+    if (!exponentIn(degrees, 0, 20) or !exponentIn(scale, -20, 20) or
+        !exponentIn(location, -1_000_000, 20)) return error.NumericError;
+}
+
+pub export fn randomz_student_t(fill: ?FillFn, context: ?*anyopaque, degrees: Fixed, scale: Fixed, location: Fixed, out: ?*Fixed) callconv(.c) c_int {
+    checkStudentParams(degrees, scale, location) catch |err| return errorStatus(err);
+    const output = out orelse return errorStatus(error.InvalidArgument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    output.* = Fixed.fromInternal(studentT(source, degrees.internal(), scale.internal(), location.internal()) catch |err| return errorStatus(err));
+    return @intFromEnum(Status.ok);
+}
+
+pub export fn randomz_cauchy(fill: ?FillFn, context: ?*anyopaque, location: Fixed, scale: Fixed, out: ?*Fixed) callconv(.c) c_int {
+    return randomz_student_t(fill, context, Fixed.fromInternal(fixed.fromInt(1)), scale, location, out);
+}
+
 pub export fn randomz_distribution_curve(
     distribution_value: c_int,
     first: Fixed,
@@ -1158,6 +1251,9 @@ pub export fn randomz_distribution_curve(
         8 => .weibull,
         9 => .pareto,
         10 => .zipf,
+        11 => .binomial,
+        12 => .cauchy,
+        13 => .student_t,
         else => return @intFromEnum(Status.invalid_argument),
     };
     if (!validFixed(first) or !validFixed(second) or
@@ -1237,6 +1333,21 @@ pub export fn randomz_distribution_curve(
             if (ranks > power_laws.max_ranks or fixed.cmp(second.internal(), fixed.fromInt(ranks)) != 0)
                 return errorStatus(error.InvalidArgument);
             zipfCurve(first.internal(), @intCast(ranks), samples, output_count, minimum, maximum);
+        },
+        .binomial => {
+            if (first.m < 0 or first.e > 21 or second.m < 0 or
+                fixed.cmp(second.internal(), fixed.fromInt(1)) > 0) return errorStatus(error.InvalidArgument);
+            if (!exponentIn(second, -1_000_000, 0)) return errorStatus(error.NumericError);
+            const trials = fixed.toIntTrunc(first.internal());
+            if (trials > binomial.max_trials or fixed.cmp(first.internal(), fixed.fromInt(trials)) != 0)
+                return errorStatus(error.InvalidArgument);
+            binomialCurve(trials, second.internal(), samples, output_count, minimum, maximum);
+        },
+        .cauchy, .student_t => {
+            const degrees = if (distribution == .cauchy) Fixed.fromInternal(fixed.fromInt(1)) else first;
+            const location = if (distribution == .cauchy) first else Fixed.fromInternal(fixed.Fixed.zero);
+            checkStudentParams(degrees, second, location) catch |err| return errorStatus(err);
+            studentTCurve(degrees.internal(), second.internal(), location.internal(), samples, minimum, maximum);
         },
     }
     return @intFromEnum(Status.ok);

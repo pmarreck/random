@@ -273,6 +273,21 @@ int randomroc_zipf(randomroc_fill_fn fill, void *source, const randomroc_zipf_pl
 		.weights = plan->ends, .weight_count = plan->count};
 	return call(&context, 32, plan->shape, (randomroc_fixed){0}, plan->ranks, 0);
 }
+int randomroc_binomial(randomroc_fill_fn fill, void *source, uint32_t trials,
+	randomroc_fixed p, int64_t *out) {
+	return integer_call(fill, source, 33, p, trials, 0, out);
+}
+int randomroc_student_t(randomroc_fill_fn fill, void *source, randomroc_fixed degrees,
+	randomroc_fixed scale, randomroc_fixed location, randomroc_fixed *out) {
+	if (!fill || !out) return RANDOMROC_INVALID_ARGUMENT;
+	Context context = {.fill = fill, .source = source, .numeric = out};
+	return call(&context, 34, degrees, scale, location.m, location.e);
+}
+int randomroc_cauchy(randomroc_fill_fn fill, void *source, randomroc_fixed location,
+	randomroc_fixed scale, randomroc_fixed *out) {
+	return randomroc_student_t(fill, source,
+		(randomroc_fixed){INT64_C(4611686018427387904), 0}, scale, location, out);
+}
 int randomroc_range(randomroc_fill_fn fill, void *source, int64_t first,
 	int64_t last, int64_t *out) {
 	return integer_call(fill, source, 6, (randomroc_fixed){0, 0}, first, last, out);

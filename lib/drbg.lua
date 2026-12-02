@@ -6,11 +6,14 @@ local fx = require("fixed")
 local distributions = require("distributions")
 local geometric = require("geometric")
 local power_laws = require("power_laws")
+local binomial = require("binomial")
+local student_t = require("student_t")
 local u64 = ffi.typeof("uint64_t")
 local i64 = ffi.typeof("int64_t")
 local LIMIT = 9007199254740992
 local CONTEXT = "random drbg 2026-08-04 v1"
 local TWO32_M, TWO32_E = fx.from_int(4294967296)
+local ONE_M, ONE_E = fx.from_int(1)
 local M = {version = "0.4.0", max_position = LIMIT}
 
 local function exact_position(value)
@@ -142,6 +145,22 @@ function M.from_state(state)
 	function rng:zipf(plan)
 		return power_laws.zipf(plan, function(lo, hi) return self:range(lo, hi) end,
 			function() return self:uniform() end)
+	end
+	function rng:binomial(trials, pm, pe)
+		fixed_parameter(pm, pe, false)
+		return binomial.sample(trials, pm, pe, function() return self:u32() end,
+			function(am, ae, bm, be) return self:beta(am, ae, bm, be) end)
+	end
+	function rng:student_t(dm, de, sm, se, lm, le)
+		fixed_parameter(dm, de, true)
+		fixed_parameter(sm, se, true)
+		fixed_parameter(lm, le, false)
+		return student_t.sample(dm, de, sm, se, lm, le,
+			function() return self:normal(0LL, 0, ONE_M, ONE_E) end,
+			function(am, ae) return self:gamma(am, ae, ONE_M, ONE_E) end)
+	end
+	function rng:cauchy(lm, le, sm, se)
+		return self:student_t(ONE_M, ONE_E, sm, se, lm, le)
 	end
 	function rng:poisson(m, e)
 		fixed_parameter(m, e, true)

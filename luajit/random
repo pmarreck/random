@@ -422,9 +422,19 @@ end
 local distributions = require("distributions")
 local geometric = require("geometric")
 local power_laws = require("power_laws")
+local binomial = require("binomial")
+local student_t = require("student_t")
 local unsigned_count = require("unsigned_count")
 local ONE_M, ONE_E = fx.from_int(1)
 local TWO_M, TWO_E = fx.from_int(2)
+local FIVE_M, FIVE_E = fx.from_int(5)
+local function probability_parameter(value)
+	if type(value) == "string" then
+		local m, e = fx.parse(value)
+		if m == 0 then return m, e end
+	end
+	return geometric.parse_probability(value)
+end
 local round_to_int = distributions.round_to_int
 local normal_random_int = distributions.normal_int
 local normal_random_float = distributions.normal
@@ -590,6 +600,9 @@ local view_titles = {
 	weibull = "Weibull",
 	pareto = "Pareto",
 	zipf = "Zipf",
+	binomial = "Binomial",
+	cauchy = "Cauchy",
+	student_t = "Student-t",
 }
 
 local function selected_distribution_key(options)
@@ -603,6 +616,9 @@ local function selected_distribution_key(options)
 	if options.weibull then return "weibull" end
 	if options.pareto then return "pareto" end
 	if options.zipf then return "zipf" end
+	if options.binomial then return "binomial" end
+	if options.cauchy then return "cauchy" end
+	if options.student_t then return "student_t" end
 	return nil
 end
 
@@ -648,6 +664,16 @@ local function distribution_view_spec(options)
 		local rm, re = fx.from_int(options.ranks or 1000)
 		return key, options.shape or one, {rm, re},
 			("Parameters: exponent=%s, ranks=%d."):format(options.shape_text or "1", options.ranks or 1000)
+	elseif key == "binomial" then
+		local nm, ne = fx.from_int(options.trials or 10)
+		return key, {nm, ne}, options.probability or {fx.parse("0.5")},
+			("Parameters: trials=%d, probability=%s."):format(options.trials or 10, options.probability_text or "0.5")
+	elseif key == "cauchy" then
+		return key, options.location or zero, options.scale or one,
+			("Parameters: location=%s, scale=%s."):format(options.location_text or "0", options.scale_text or "1")
+	elseif key == "student_t" then
+		return key, options.shape or {FIVE_M, FIVE_E}, options.scale or one,
+			("Parameters: degrees=%s, scale=%s."):format(options.shape_text or "5", options.scale_text or "1")
 	end
 end
 
@@ -693,6 +719,7 @@ local function help_distribution(invocation)
 		["--geometric"] = "geometric",
 		["--log-normal"] = "log_normal", ["--beta"] = "beta", ["--gamma"] = "gamma",
 		["--weibull"] = "weibull", ["--pareto"] = "pareto", ["--zipf"] = "zipf",
+		["--binomial"] = "binomial", ["--cauchy"] = "cauchy", ["--student-t"] = "student_t",
 	}
 	for _, value in ipairs(argv) do
 		local candidate = flag_to_distribution[value]
@@ -701,6 +728,8 @@ local function help_distribution(invocation)
 		if not candidate and value:match("^%-%-weibull=") then candidate = "weibull" end
 		if not candidate and value:match("^%-%-pareto=") then candidate = "pareto" end
 		if not candidate and value:match("^%-%-zipf=") then candidate = "zipf" end
+		if not candidate and value:match("^%-%-binomial=") then candidate = "binomial" end
+		if not candidate and value:match("^%-%-student%-t=") then candidate = "student_t" end
 		if candidate then
 			if selected and selected ~= candidate then return nil end
 			selected = candidate
@@ -760,6 +789,9 @@ local function print_help(invocation, distribution)
 	print("      --weibull[=K]   Weibull distribution; default shape 2, scale 1")
 	print("      --pareto[=K]    Pareto distribution; default shape 2, scale 1")
 	print("      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000")
+	print("      --binomial[=N]  Binomial successes; default trials 10, probability 0.5")
+	print("      --cauchy        Cauchy distribution; default location 0, scale 1")
+	print("      --student-t[=D] Student-t distribution; default degrees 5, scale 1")
 	print("")
 	print("Stdin operations:")
 	print("      --choose        Pick one random item from stdin")
@@ -788,10 +820,11 @@ local function print_help(invocation, distribution)
 	print("      --mean M        Set mean for normal/log-normal; Poisson lambda alias")
 	print("      --stddev S      Set stddev for normal/log-normal")
 	print("      --rate R        Set exponential or Gamma rate")
-	print("      --scale S       Set Weibull or Pareto scale")
+	print("      --scale S       Set Weibull, Pareto, Cauchy, or Student-t scale")
+	print("      --location L    Set the Cauchy location")
 	print("      --ranks N       Set the number of ranks for finite Zipf")
 	print("      --lambda L      Set Poisson lambda (clearer alias for --mean)")
-	print("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100")
+	print("      --probability P Set geometric or binomial success probability; accepts 1e-20 or 2^-100")
 	print("      --alpha A       Set alpha for beta distribution")
 	print("      --test          Run the test suite")
 	print("")
@@ -916,6 +949,7 @@ local function apply_state(options, positionals)
 	local args = decoded.args
 	local args_allowed = {op=true, distribution=true, range=true, count=true,
 		mean=true, stddev=true, rate=true, scale=true, lambda=true, alpha=true, beta=true, shape=true, ranks=true, p=true,
+		trials=true, df=true, location=true,
 		precision=true, binary=true, encoding=true, delim=true}
 	for key in pairs(args) do
 		if not args_allowed[key] then return nil, "unknown state args key: " .. tostring(key) end
@@ -933,6 +967,7 @@ local function apply_state(options, positionals)
 		options.normalized, options.exponential, options.poisson = false, false, false
 		options.log_normal, options.beta, options.gamma, options.geometric = false, false, false, false
 		options.weibull, options.pareto, options.zipf = false, false, false
+		options.binomial, options.cauchy, options.student_t = false, false, false
 		if args.distribution == "uniform" then
 		elseif args.distribution == "normal" then options.normalized = true
 		elseif args.distribution == "exponential" then options.exponential = true
@@ -944,6 +979,9 @@ local function apply_state(options, positionals)
 		elseif args.distribution == "weibull" then options.weibull = true
 		elseif args.distribution == "pareto" then options.pareto = true
 		elseif args.distribution == "zipf" then options.zipf = true
+		elseif args.distribution == "binomial" then options.binomial = true
+		elseif args.distribution == "cauchy" then options.cauchy = true
+		elseif args.distribution == "student-t" then options.student_t = true
 		else return nil, "state distribution is unsupported" end
 	end
 
@@ -987,11 +1025,13 @@ local function apply_state(options, positionals)
 			fixed_relevant.mean, fixed_relevant.stddev = true, true
 		elseif options.exponential then fixed_relevant.rate = true
 		elseif options.poisson then fixed_relevant.mean, fixed_relevant.lambda = true, true
-		elseif options.geometric then fixed_relevant.p = true
+		elseif options.geometric or options.binomial then fixed_relevant.p = true
 		elseif options.beta then fixed_relevant.alpha, fixed_relevant.beta = true, true
 		elseif options.gamma then fixed_relevant.shape, fixed_relevant.rate = true, true
 		elseif options.weibull or options.pareto then fixed_relevant.shape, fixed_relevant.scale = true, true
 		elseif options.zipf then fixed_relevant.shape = true
+		elseif options.cauchy then fixed_relevant.location, fixed_relevant.scale = true, true
+		elseif options.student_t then fixed_relevant.df, fixed_relevant.scale = true, true
 		end
 	end
 	if options.zipf and options.ranks == nil and args.ranks ~= nil then
@@ -999,9 +1039,14 @@ local function apply_state(options, positionals)
 		if not ranks or ranks < 1 or ranks > 1048576 then return nil, "state ranks are invalid" end
 		options.ranks = ranks
 	end
+	if options.binomial and options.trials == nil and args.trials ~= nil then
+		local trials = type(args.trials) == "string" and fx.parse_int_safe(args.trials)
+		if not trials or trials < 0 or trials > binomial.max_trials then return nil, "state trials are invalid" end
+		options.trials = trials
+	end
 	if fixed_relevant.p and options.probability == nil and args.p ~= nil then
-		local pm, pe = geometric.parse_probability(args.p)
-		if pm == nil then return nil, "state probability is invalid" end
+		local pm, pe = probability_parameter(args.p)
+		if pm == nil or (pm == 0 and options.geometric) then return nil, "state probability is invalid" end
 		options.probability, options.probability_text = {pm, pe}, args.p
 	end
 	for _, fields in ipairs({
@@ -1010,6 +1055,7 @@ local function apply_state(options, positionals)
 		{"alpha", "alpha", "alpha_text"}, {"beta", "beta_param", "beta_param_text"},
 		{"shape", "shape", "shape_text"},
 		{"scale", "scale", "scale_text"},
+		{"df", "shape", "shape_text"}, {"location", "location", "location_text"},
 	}) do
 		if fixed_relevant[fields[1]] and not inherit_fixed(fields[1], fields[2], fields[3]) then
 			return nil, "state " .. fields[1] .. " is invalid"
@@ -1145,13 +1191,18 @@ local function parse_args()
 		elseif arg_val == "--log-normal" then
 			options.log_normal = true
 			options.distribution_cli = true
+		elseif arg_val == "--cauchy" then
+			options.cauchy = true
+			options.distribution_cli = true
 		elseif arg_val == "--beta" or attached_option == "--beta" or
 			arg_val == "--gamma" or attached_option == "--gamma" or
 			arg_val == "--weibull" or attached_option == "--weibull" or
 			arg_val == "--pareto" or attached_option == "--pareto" or
-			arg_val == "--zipf" or attached_option == "--zipf" then
+			arg_val == "--zipf" or attached_option == "--zipf" or
+			arg_val == "--binomial" or attached_option == "--binomial" or
+			arg_val == "--student-t" or attached_option == "--student-t" then
 			local flag = attached_option or arg_val
-			options[flag:sub(3)] = true
+			options[(flag:sub(3):gsub("-", "_"))] = true
 			options.distribution_cli = true
 			local value = attached_value
 			local bm, be
@@ -1168,7 +1219,14 @@ local function parse_args()
 					value, bm, be = candidate, cm, ce
 				end
 			end
-			if value then
+			if value and flag == "--binomial" then
+				local trials = fx.parse_int_safe(value)
+				if not trials or trials < 0 or trials > binomial.max_trials then
+					stderr_write("Error: Binomial trials must be a whole number in [0, 2097152]\n")
+					os.exit(1)
+				end
+				options.trials = trials
+			elseif value then
 				if not bm then bm, be = fx.parse(value) end
 				if not bm then
 					stderr_write("Error: " .. flag .. " value must be a number\n")
@@ -1394,6 +1452,16 @@ local function parse_args()
 			end
 			options.lambda = { lm, le }
 			options.lambda_text = value
+		elseif arg_val == "--location" or attached_option == "--location" then
+			local value = attached_value
+			if value == nil then i = i + 1; value = argv[i] end
+			local m, e
+			if value then m, e = fx.parse(value) end
+			if not m then
+				stderr_write("Error: --location requires a number\n")
+				os.exit(1)
+			end
+			options.location, options.location_text = {m, e}, value
 		elseif arg_val == "--ranks" or attached_option == "--ranks" then
 			local value = attached_value
 			if value == nil then i = i + 1; value = argv[i] end
@@ -1406,7 +1474,7 @@ local function parse_args()
 		elseif arg_val == "--probability" or attached_option == "--probability" then
 			local value = attached_value
 			if value == nil then i = i + 1; value = argv[i] end
-			local pm, pe = geometric.parse_probability(value)
+			local pm, pe = probability_parameter(value)
 			if pm == nil then
 				stderr_write("Error: --probability must be in (0,1] using decimal, scientific, or 2^N syntax\n")
 				os.exit(1)
@@ -1534,6 +1602,9 @@ local function parse_args()
 	if options.weibull then dist_count = dist_count + 1 end
 	if options.pareto then dist_count = dist_count + 1 end
 	if options.zipf then dist_count = dist_count + 1 end
+	if options.binomial then dist_count = dist_count + 1 end
+	if options.cauchy then dist_count = dist_count + 1 end
+	if options.student_t then dist_count = dist_count + 1 end
 	if options.chart_renderer_flag and not options.view then
 		stderr_write("Error: --kitty, --sixel, --utf8, and --utf8-graphics require --help or --view\n")
 		os.exit(1)
@@ -1601,8 +1672,8 @@ local function parse_args()
 			os.exit(1)
 		end
 	end
-	if options.scale and not (options.weibull or options.pareto) then
-		stderr_write("Error: --scale requires --weibull or --pareto\n")
+	if options.scale and not (options.weibull or options.pareto or options.cauchy or options.student_t) then
+		stderr_write("Error: --scale requires --weibull, --pareto, --cauchy, or --student-t\n")
 		os.exit(1)
 	end
 	if options.weibull then
@@ -1632,8 +1703,25 @@ local function parse_args()
 			os.exit(1)
 		end
 	end
-	if options.probability and not options.geometric then
-		stderr_write("Error: --probability requires --geometric\n")
+	if options.location and not options.cauchy then
+		stderr_write("Error: --location requires --cauchy\n")
+		os.exit(1)
+	end
+	if options.cauchy or options.student_t then
+		local le = options.location and options.location[2] or 0
+		local se = options.scale and options.scale[2] or 0
+		local de = options.shape and options.shape[2] or 0
+		if le < -1000000 or le > 20 or se < -20 or se > 20 or de < 0 or de > 20 then
+			stderr_write("Error: Cauchy or Student-t parameters are outside the supported domain\n")
+			os.exit(1)
+		end
+	end
+	if options.probability and not (options.geometric or options.binomial) then
+		stderr_write("Error: --probability requires --geometric or --binomial\n")
+		os.exit(1)
+	end
+	if options.geometric and options.probability and options.probability[1] == 0 then
+		stderr_write("Error: --probability must be in (0,1] using decimal, scientific, or 2^N syntax\n")
 		os.exit(1)
 	end
 	if options.lambda and not options.poisson then
@@ -1752,9 +1840,18 @@ local function canonical_args_json(options, start_val, end_val, count)
 	elseif options.zipf then
 		add_string("shape", options.shape_text or "1")
 		add_string("ranks", exact_integer_text(options.ranks or 1000))
+	elseif options.binomial then
+		add_string("trials", exact_integer_text(options.trials or 10))
+		add_string("p", options.probability_text or "0.5")
+	elseif options.cauchy then
+		add_string("location", options.location_text or "0")
+		add_string("scale", options.scale_text or "1")
+	elseif options.student_t then
+		add_string("df", options.shape_text or "5")
+		add_string("scale", options.scale_text or "1")
 	end
 	if not options.binary_output and (options.exponential or options.log_normal or options.beta or
-		options.gamma or options.weibull or options.pareto) then
+		options.gamma or options.weibull or options.pareto or options.cauchy or options.student_t) then
 		add_string("precision", exact_integer_text(options.precision))
 	end
 	local encoding
@@ -2052,12 +2149,23 @@ local function main()
 	end
 
 	local prepared_geometric, prepared_zipf
+	local probability, degrees, scale, location, draw_word, draw_beta, draw_normal, draw_gamma
 	if options.geometric then
 		local probability = options.probability or {fx.parse("0.5")}
 		prepared_geometric = geometric.prepare(unpack(probability))
 	elseif options.zipf then
 		local shape = options.shape or {ONE_M, ONE_E}
 		prepared_zipf = power_laws.zipf_prepare(shape[1], shape[2], options.ranks or 1000)
+	elseif options.binomial then
+		probability = options.probability or {fx.parse("0.5")}
+		draw_word = function() return rand_func(0, 4294967295) end
+		draw_beta = function(am, ae, bm, be) return beta_random(am, ae, bm, be, uniform_func, next_word) end
+	elseif options.cauchy or options.student_t then
+		degrees = options.cauchy and {ONE_M, ONE_E} or options.shape or {FIVE_M, FIVE_E}
+		scale = options.scale or {ONE_M, ONE_E}
+		location = options.location or {0LL, 0}
+		draw_normal = function() return normal_random_float(0LL, 0, ONE_M, ONE_E, next_word) end
+		draw_gamma = function(m, e) return gamma_random(m, e, ONE_M, ONE_E, uniform_func, next_word) end
 	end
 	local geometric_read = options.deterministic and drbg_draw_bytes or entropy_reader
 	local remaining = direct_binary and 0 or count
@@ -2102,6 +2210,10 @@ local function main()
 			value = { power_laws.pareto(shape[1], shape[2], scale[1], scale[2], uniform_func) }
 		elseif options.zipf then
 			value = power_laws.zipf(prepared_zipf, rand_func, uniform_func)
+		elseif options.binomial then
+			value = binomial.sample(options.trials or 10, probability[1], probability[2], draw_word, draw_beta)
+		elseif options.cauchy or options.student_t then
+			value = { student_t.sample(degrees[1], degrees[2], scale[1], scale[2], location[1], location[2], draw_normal, draw_gamma) }
 		elseif options.normalized then
 			if options.mean or options.stddev then
 				-- Use custom mean/stddev, output as an int rounded to

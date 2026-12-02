@@ -23,6 +23,9 @@ pub enum Mode {
 	Weibull,
 	Pareto,
 	Zipf,
+	Binomial,
+	Cauchy,
+	StudentT,
 }
 
 #[derive(Debug)]
@@ -64,6 +67,8 @@ pub struct Options {
 	pub beta: Option<(Fixed, String)>,
 	pub shape: Option<(Fixed, String)>,
 	pub ranks: Option<u32>,
+	pub trials: Option<u32>,
+	pub location: Option<(Fixed, String)>,
 	pub zipf_plan: Option<Zipf>,
 }
 
@@ -108,6 +113,8 @@ impl Options {
 			beta: None,
 			shape: None,
 			ranks: None,
+			trials: None,
+			location: None,
 			zipf_plan: None,
 		}
 	}
@@ -153,6 +160,7 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 			}
 			"--normalized" | "-n" => options.select(Mode::Normal),
 			"--exponential" => options.select(Mode::Exponential),
+			"--cauchy" => options.select(Mode::Cauchy),
 			"--poisson" => options.select(Mode::Poisson),
 			"--geometric" => options.select(Mode::Geometric),
 			"--log-normal" => options.select(Mode::LogNormal),
@@ -259,7 +267,7 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 				options.deterministic = true;
 			}
 			"--mean" | "--stddev" | "--rate" | "--scale" | "--lambda" | "--alpha"
-			| "--probability" => {
+			| "--probability" | "--location" => {
 				let value = next(args, &mut index, &format!("{argument} requires a number"))?;
 				set_fixed(&mut options, argument, value)?;
 			}
@@ -270,7 +278,8 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 			_ if argument.starts_with("--ranks=") => {
 				options.ranks = Some(parse_ranks(&argument[8..]).ok_or(RANKS_ERROR)?);
 			}
-			"--beta" | "--gamma" | "--weibull" | "--pareto" | "--zipf" => {
+			"--beta" | "--gamma" | "--weibull" | "--pareto" | "--zipf" | "--binomial"
+			| "--student-t" => {
 				options.select(shape_mode(argument));
 				if let Some(candidate) = args.get(index + 1) {
 					let numeric = parse_fixed(candidate).is_some();
@@ -285,7 +294,9 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 				|| argument.starts_with("--gamma=")
 				|| argument.starts_with("--weibull=")
 				|| argument.starts_with("--pareto=")
-				|| argument.starts_with("--zipf=") =>
+				|| argument.starts_with("--zipf=")
+				|| argument.starts_with("--binomial=")
+				|| argument.starts_with("--student-t=") =>
 			{
 				let (flag, value) = argument.split_once('=').unwrap();
 				options.select(shape_mode(flag));
@@ -460,8 +471,12 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 		}) {
 		return Err("Gamma shape and rate must be in [2^-20, 2^21)".to_owned());
 	}
-	if options.scale.is_some() && !matches!(options.mode, Mode::Weibull | Mode::Pareto) {
-		return Err("--scale requires --weibull or --pareto".to_owned());
+	if options.scale.is_some()
+		&& !matches!(
+			options.mode,
+			Mode::Weibull | Mode::Pareto | Mode::Cauchy | Mode::StudentT
+		) {
+		return Err("--scale requires --weibull, --pareto, --cauchy, or --student-t".to_owned());
 	}
 	if options.mode == Mode::Weibull
 		&& (options
@@ -499,11 +514,38 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 			.map_err(|_| "Zipf exponent must be in [1/8, 2]".to_owned())?,
 		);
 	}
+	if options.location.is_some() && options.mode != Mode::Cauchy {
+		return Err("--location requires --cauchy".to_owned());
+	}
+	if matches!(options.mode, Mode::Cauchy | Mode::StudentT)
+		&& (options
+			.location
+			.as_ref()
+			.is_some_and(|(v, _)| !(-1_000_000..=20).contains(&v.e()))
+			|| options
+				.scale
+				.as_ref()
+				.is_some_and(|(v, _)| !(-20..=20).contains(&v.e()))
+			|| options
+				.shape
+				.as_ref()
+				.is_some_and(|(v, _)| !(0..=20).contains(&v.e())))
+	{
+		return Err("Cauchy or Student-t parameters are outside the supported domain".to_owned());
+	}
 	if options.lambda.is_some() && options.mode != Mode::Poisson {
 		return Err("--lambda requires --poisson".to_owned());
 	}
-	if options.probability.is_some() && options.mode != Mode::Geometric {
-		return Err("--probability requires --geometric".to_owned());
+	if options.probability.is_some() && !matches!(options.mode, Mode::Geometric | Mode::Binomial) {
+		return Err("--probability requires --geometric or --binomial".to_owned());
+	}
+	if options.mode == Mode::Geometric
+		&& options
+			.probability
+			.as_ref()
+			.is_some_and(|(p, _)| p.is_zero())
+	{
+		return Err(PROBABILITY_ERROR.to_owned());
 	}
 	if options.mode == Mode::Poisson && options.lambda.is_some() && options.mean.is_some() {
 		return Err("--lambda and --mean are aliases; specify only one".to_owned());
@@ -636,6 +678,7 @@ fn attached_name(argument: &str) -> Option<(&str, &str)> {
 		"--lambda",
 		"--alpha",
 		"--probability",
+		"--location",
 	] {
 		if let Some(value) = argument
 			.strip_prefix(name)
@@ -647,18 +690,33 @@ fn attached_name(argument: &str) -> Option<(&str, &str)> {
 	None
 }
 
+const PROBABILITY_ERROR: &str =
+	"--probability must be in (0,1] using decimal, scientific, or 2^N syntax";
+
+pub(super) fn parse_probability(text: &str) -> Option<Fixed> {
+	if parse_fixed(text) == Some(Fixed::ZERO) {
+		Some(Fixed::ZERO)
+	} else {
+		randomr::Geometric::parse_probability(text).ok()
+	}
+}
+
 fn set_fixed(options: &mut Options, name: &str, text: &str) -> Result<(), String> {
 	if name == "--probability" {
-		let value = randomr::Geometric::parse_probability(text).map_err(|_| {
-			"--probability must be in (0,1] using decimal, scientific, or 2^N syntax".to_owned()
-		})?;
+		let value = parse_probability(text).ok_or(PROBABILITY_ERROR)?;
 		options.probability = Some((value, text.to_owned()));
 		return Ok(());
 	}
 	if text.is_empty() {
 		return Err(format!("{name} requires a number"));
 	}
-	let value = parse_fixed(text).ok_or_else(|| format!("{name} value must be a number"))?;
+	let value = parse_fixed(text).ok_or_else(|| {
+		if name == "--location" {
+			"--location requires a number".to_owned()
+		} else {
+			format!("{name} value must be a number")
+		}
+	})?;
 	match name {
 		"--mean" => options.mean = Some((value, text.to_owned())),
 		"--stddev" if value.m() <= 0 => return Err("--stddev must be positive".to_owned()),
@@ -667,6 +725,7 @@ fn set_fixed(options: &mut Options, name: &str, text: &str) -> Result<(), String
 		"--rate" => options.rate = Some((value, text.to_owned())),
 		"--scale" if value.m() <= 0 => return Err("--scale must be positive".to_owned()),
 		"--scale" => options.scale = Some((value, text.to_owned())),
+		"--location" => options.location = Some((value, text.to_owned())),
 		"--lambda" if value.m() <= 0 => return Err("--lambda must be positive".to_owned()),
 		"--lambda" => options.lambda = Some((value, text.to_owned())),
 		"--alpha" if value.m() <= 0 => return Err("--alpha must be positive".to_owned()),
@@ -683,6 +742,8 @@ fn shape_mode(flag: &str) -> Mode {
 		"--weibull" => Mode::Weibull,
 		"--pareto" => Mode::Pareto,
 		"--zipf" => Mode::Zipf,
+		"--binomial" => Mode::Binomial,
+		"--student-t" => Mode::StudentT,
 		_ => unreachable!(),
 	}
 }
@@ -694,7 +755,18 @@ pub(super) fn parse_ranks(text: &str) -> Option<u32> {
 	(1..=Zipf::MAX_RANKS).contains(&ranks).then_some(ranks)
 }
 
+pub(super) fn parse_trials(text: &str) -> Option<u32> {
+	let trials = u32::try_from(parse_safe_i64(text)?).ok()?;
+	(trials <= randomr::MAX_BINOMIAL_TRIALS).then_some(trials)
+}
+
 fn set_shape(options: &mut Options, flag: &str, text: &str) -> Result<(), String> {
+	if flag == "--binomial" && !text.is_empty() {
+		options.trials = Some(
+			parse_trials(text).ok_or("Binomial trials must be a whole number in [0, 2097152]")?,
+		);
+		return Ok(());
+	}
 	let value = parse_fixed(text).ok_or_else(|| format!("{flag} value must be a number"))?;
 	if value.m() <= 0 {
 		return Err(format!("{flag} parameter must be positive"));

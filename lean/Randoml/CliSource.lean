@@ -1,6 +1,8 @@
 import Randoml.Distribution
 import Randoml.Geometric
 import Randoml.PowerLaws
+import Randoml.Binomial
+import Randoml.StudentT
 import Randoml.Native
 
 namespace Randoml.CliSource
@@ -347,6 +349,22 @@ def beta (source : Source) (alpha beta : Value) : IO (Result Value) := do
           match ← gammaUnit fuel source parameters.beta.value with
           | .error message => pure (.error message)
           | .ok (y, source) => pure (.ok (div x (add x y), source))
+
+def binomial (source : Source) (trials : Nat) (probability : Value) : IO (Result Nat) := do
+  let read (current : Source) := ExceptT.mk (readU32 current)
+  let draw (current : Source) (a b : Value) := ExceptT.mk (beta current a b)
+  match ← (Binomial.sampleWith read draw trials probability source).run with
+  | .ok (some result) => pure (.ok result)
+  | .ok none => pure (.error "RNG core failed: invalid binomial parameters or exhausted source")
+  | .error message => pure (.error message)
+
+def studentT (source : Source) (degrees scale location : Value) : IO (Result Value) := do
+  let drawNormal (current : Source) := ExceptT.mk (standardNormal current)
+  let drawGamma (current : Source) (shape : Value) := ExceptT.mk (gamma current shape (fromInt 1))
+  match ← (StudentT.sampleWith drawNormal drawGamma degrees scale location source).run with
+  | .ok (some result) => pure (.ok result)
+  | .ok none => pure (.error "RNG core failed: invalid Student-t parameters or numeric failure")
+  | .error message => pure (.error message)
 
 def position? : Source → Option Nat
   | .deterministic value => some value.state.position

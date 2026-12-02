@@ -164,6 +164,9 @@ random --beta=3 --alpha=1 --view    # chart Beta(alpha=1, beta=3)
 random --gamma=0.5 --rate=2.5 --view # chart Gamma(shape=0.5, rate=2.5)
 random --weibull=1.5 --scale=3 --view # chart Weibull(shape=1.5, scale=3)
 random --zipf=1.5 --ranks 30 --view   # chart the probability of ranks 1 through 30
+random --binomial=625 --probability=0.27 --view # chart successes in 625 trials
+random --cauchy --location=-2 --scale=3 --view # shift and scale heavy tails
+random --student-t=7.5 --scale=0.5 --view     # tune tail weight with degrees of freedom
 random --exponential --precision 6  # truncate fractional output to 6 places
 random -d --seed 42 -c 5            # 5 reproducible numbers
 state=$(random -d --seed 42 d20 2>&1 >/dev/null)
@@ -325,7 +328,20 @@ plan returns 1 without consuming any random bytes. Use the sampled integer
 rank in text mode; like other sampled binary modes, byte output reduces it
 modulo 256. The installed C libraries provide a reusable Zipf plan so callers
 can prepare once and draw from several independent sources.
-Geometric accepts `--probability P` (default `0.5`), including scientific and
+Binomial counts successes: `--binomial N --probability P` (defaults 10
+and 0.5). Trials must be an integer in `0..2^21`, and probability may
+include both endpoints. With zero trials or probability 0 or 1, the
+result is certain and consumes no bytes. Larger trial counts are split
+using beta order statistics rather than simulating all the trials.
+For heavy-tailed outliers, `--cauchy --location L --scale S` defaults to
+location 0 and scale 1. `--student-t D --scale S` defaults to 5 degrees of
+freedom and scale 1, with location 0. Supported degrees are in `[1, 2^21)`
+and scales in `[2^-20, 2^21)`; Cauchy location can be signed and its
+nonzero binary exponent must lie in `[-1000000,20]`. Student-t with one
+degree of freedom exactly matches a zero-location Cauchy at the same
+scale and seed, including byte consumption. Cauchy has no population
+mean or variance; `--location` sets its center, not a mean.
+Geometric and binomial accept `--probability P` (default `0.5`), including scientific and
 exact binary-power syntax such as `1e-20` and `2^-100`.
 Parameter options accept both `--name value` and `--name=value`. Distribution-qualified
 `--help` deliberately keeps showing the frozen default chart even when

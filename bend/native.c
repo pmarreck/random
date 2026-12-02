@@ -424,6 +424,34 @@ int randomb_weibull(randomb_fill_fn fill, void *source, randomb_fixed a, randomb
 int randomb_pareto(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_fixed b, randomb_fixed *out) {
 	return rb_numeric(fill, source, 8, a, b, out, NULL);
 }
+int randomb_binomial(randomb_fill_fn fill, void *source, uint32_t trials,
+	randomb_fixed probability, int64_t *out) {
+	if (!fill || !out) return RANDOMB_INVALID_ARGUMENT;
+	int status = rb_begin(); if (status) return status;
+	uint64_t p = (uint64_t)probability.m;
+	Term fields[] = {trials, p >> 32, (uint32_t)p, (uint32_t)probability.e};
+	rb_reply reply = {0};
+	status = rb_call(rb_node(CID_BINOMIALDRAW, fields, 4), fill, source, &reply);
+	if (!status) { rb_require(reply.kind == CID_INTEGEROUT); memcpy(out, &reply.integer, sizeof *out); }
+	rb_unlock(); return status;
+}
+int randomb_student_t(randomb_fill_fn fill, void *source, randomb_fixed degrees,
+	randomb_fixed scale, randomb_fixed location, randomb_fixed *out) {
+	if (!fill || !out) return RANDOMB_INVALID_ARGUMENT;
+	int status = rb_begin(); if (status) return status;
+	uint64_t d = (uint64_t)degrees.m, s = (uint64_t)scale.m, l = (uint64_t)location.m;
+	Term fields[] = {d >> 32, (uint32_t)d, (uint32_t)degrees.e, s >> 32, (uint32_t)s,
+		(uint32_t)scale.e, l >> 32, (uint32_t)l, (uint32_t)location.e};
+	rb_reply reply = {0};
+	status = rb_call(rb_node(CID_STUDENTTDRAW, fields, 9), fill, source, &reply);
+	if (!status) { rb_require(reply.kind == CID_NUMBEROUT); *out = reply.number; }
+	rb_unlock(); return status;
+}
+int randomb_cauchy(randomb_fill_fn fill, void *source, randomb_fixed location,
+	randomb_fixed scale, randomb_fixed *out) {
+	return randomb_student_t(fill, source, (randomb_fixed){INT64_C(4611686018427387904), 0},
+		scale, location, out);
+}
 
 static int rb_integer(randomb_fill_fn fill, void *source, u32 op, int64_t first, int64_t last, int64_t *out) {
 	if (!fill || !out) return RANDOMB_INVALID_ARGUMENT;

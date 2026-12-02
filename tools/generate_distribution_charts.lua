@@ -91,6 +91,32 @@ local charts = {
 		mass = true,
 		value = function(x) return 1 / math.floor(x + 0.5) end,
 	},
+	{
+		key = "binomial",
+		title = "Binomial",
+		parameters = "Default trials=10, probability=0.5; use --binomial[=N] and --probability.",
+		xmin = 0, xmax = 10,
+		discrete = true,
+		value = function(x)
+			local weight = 1
+			for k = 1, x do weight = weight * (11 - k) / k end
+			return weight / 1024
+		end,
+	},
+	{
+		key = "cauchy",
+		title = "Cauchy",
+		parameters = "Default location=0, scale=1; use --location and --scale.",
+		xmin = -12, xmax = 12,
+		value = function(x) return 1 / (1 + x*x) end,
+	},
+	{
+		key = "student_t",
+		title = "Student-t",
+		parameters = "Default degrees=5, scale=1; use --student-t[=D] and --scale.",
+		xmin = -7.2, xmax = 7.2,
+		value = function(x) return (1 + x*x / 5) ^ -3 end,
+	},
 }
 
 local function u32be(value)
@@ -467,15 +493,9 @@ local function c_source()
 		"",
 		"static const distribution_chart distribution_charts[] = {",
 	}
-	local enum_name = {
-		normal = "DIST_NORMAL", exponential = "DIST_EXPONENTIAL",
-		poisson = "DIST_POISSON", log_normal = "DIST_LOG_NORMAL", beta = "DIST_BETA",
-		geometric = "DIST_GEOMETRIC", gamma = "DIST_GAMMA", weibull = "DIST_WEIBULL",
-		pareto = "DIST_PARETO", zipf = "DIST_ZIPF",
-	}
 	for _, chart in ipairs(charts) do
 		out[#out + 1] = "\t{"
-		out[#out + 1] = "\t\t" .. enum_name[chart.key] .. ","
+		out[#out + 1] = "\t\tDIST_" .. chart.key:upper() .. ","
 		out[#out + 1] = "\t\t" .. c_quote(chart.title) .. ","
 		out[#out + 1] = "\t\t" .. c_quote(chart.parameters) .. ","
 		out[#out + 1] = "\t\t" .. c_quote(chart.axis) .. ","

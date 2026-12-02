@@ -31,6 +31,12 @@ pub enum Distribution {
 	Pareto,
 	/// Finite Zipf probability mass.
 	Zipf,
+	/// Binomial success probability mass.
+	Binomial,
+	/// Cauchy density.
+	Cauchy,
+	/// Student-t density.
+	StudentT,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,7 +54,9 @@ impl Curve {
 	/// Sample a normalized curve at `count` evenly spaced positions.
 	///
 	/// `first` and `second` are distribution-specific parameters in the same
-	/// order as the matching sampler. `count` must be in `2..=4096`.
+	/// order as the matching sampler, except Student-t uses zero location.
+	/// Binomial expects a fixed representation of its integer trial count.
+	/// `count` must be in `2..=4096`.
 	pub fn sample(
 		distribution: Distribution,
 		first: Fixed,
@@ -87,8 +95,98 @@ impl Curve {
 			Distribution::Weibull => weibull_curve(first, second, count),
 			Distribution::Pareto => pareto_curve(first, second, count),
 			Distribution::Zipf => zipf_curve(first, second, count),
+			Distribution::Binomial => binomial_curve(first, second, count),
+			Distribution::Cauchy => student_t_curve(Fixed::from_i64(1), second, first, count),
+			Distribution::StudentT => student_t_curve(first, second, Fixed::ZERO, count),
 		}
 	}
+}
+
+fn binomial_curve(trials: Fixed, p: Fixed, capacity: usize) -> Result<Curve, Error> {
+	let n = trials.to_i64_trunc();
+	let one = Fixed::from_i64(1);
+	if !(0..=i64::from(crate::MAX_BINOMIAL_TRIALS)).contains(&n)
+		|| trials != Fixed::from_i64(n)
+		|| p.m() < 0
+		|| p.cmp_value(one).is_gt()
+	{
+		return Err(Error::InvalidArgument);
+	}
+	if !p.exponent_in(-1_000_000, 0) {
+		return Err(Error::Numeric);
+	}
+	if n == 0 || p.is_zero() || p == one {
+		let x = if p == one { trials } else { Fixed::ZERO };
+		return Ok(Curve {
+			heights: vec![u16::MAX],
+			x_min: x,
+			x_max: x,
+		});
+	}
+	let q = one.sub(p)?;
+	let mode = n.min(Fixed::from_i64(n + 1).mul(p)?.to_i64_trunc());
+	let radius = Fixed::from_i64(6)
+		.mul(trials.mul(p)?.mul(q)?.sqrt()?)?
+		.to_i64_trunc()
+		+ 1;
+	let (minimum, maximum) = (0.max(mode - radius), n.min(mode + radius));
+	let count = capacity.min((maximum - minimum + 1) as usize);
+	let odds = p.div(q)?;
+	let mut probability = one;
+	let mut current = mode;
+	while current > minimum {
+		probability = probability
+			.mul(Fixed::from_i64(current).div(Fixed::from_i64(n - current + 1).mul(odds)?)?)?;
+		current -= 1;
+	}
+	let denominator = count as i64 - 1;
+	let mut heights = Vec::with_capacity(count);
+	for index in 0..count as i64 {
+		let target = minimum + (index * (maximum - minimum) + denominator / 2) / denominator;
+		while current < target {
+			current += 1;
+			probability = if current == mode {
+				one
+			} else {
+				probability.mul(
+					Fixed::from_i64(n - current + 1)
+						.mul(odds)?
+						.div(Fixed::from_i64(current))?,
+				)?
+			};
+		}
+		heights.push(height(probability)?);
+	}
+	Ok(Curve {
+		heights,
+		x_min: Fixed::from_i64(minimum),
+		x_max: Fixed::from_i64(maximum),
+	})
+}
+
+fn student_t_curve(
+	degrees: Fixed,
+	scale: Fixed,
+	location: Fixed,
+	count: usize,
+) -> Result<Curve, Error> {
+	crate::distribution::check_student_parameters(degrees, scale, location)?;
+	let (one, six) = (Fixed::from_i64(1), Fixed::from_i64(6));
+	let radius = six.add(six.div(degrees)?)?;
+	let power = degrees.add(one)?.div(Fixed::from_i64(2))?.neg();
+	let spread = radius.mul(scale)?;
+	let last = count as i64 - 1;
+	let mut heights = Vec::with_capacity(count);
+	for index in 0..count as i64 {
+		let t = radius.mul(Fixed::from_i64(2 * index - last).div(Fixed::from_i64(last))?)?;
+		let score = power.mul(one.add(t.mul(t)?.div(degrees)?)?.ln()?)?;
+		heights.push(height(score.exp()?)?);
+	}
+	Ok(Curve {
+		heights,
+		x_min: location.sub(spread)?,
+		x_max: location.add(spread)?,
+	})
 }
 
 fn require_positive(value: Fixed, minimum: i32, maximum: i32) -> Result<(), Error> {

@@ -132,3 +132,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-12-02
 
 - [x] [Canonical cross-platform build architecture] Migrate build/run/test helpers, packaging and documentation together, retain recoverable legacy products and report unexecuted foreign-platform checks without changing global shell configuration (commit db8bdac; done 2026-10-23 17:07 EDT).
+- [x] [Canonical cross-platform build architecture] Make every CLI's one-line --about identify its actual PF and applicable ABI variant, ignoring conflicting runtime target variables for compiled outputs (commit db8bdac; done 2026-10-23 17:07 EDT).

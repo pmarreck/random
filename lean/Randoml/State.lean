@@ -314,7 +314,8 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
   stringArray root "notices"
   stringArray root "warnings"
   allowedKeys args #["op", "distribution", "range", "count", "mean", "stddev",
-    "rate", "scale", "lambda", "p", "alpha", "beta", "shape", "ranks", "precision", "binary", "encoding", "delim"]
+    "rate", "scale", "lambda", "p", "alpha", "beta", "shape", "ranks",
+    "trials", "df", "location", "precision", "binary", "encoding", "delim"]
     "unknown state args key: "
 
   let cliStdin := initial.operationCount > 0
@@ -342,6 +343,9 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         | "weibull" => pure Mode.weibull
         | "pareto" => pure Mode.pareto
         | "zipf" => pure Mode.zipf
+        | "binomial" => pure Mode.binomial
+        | "cauchy" => pure Mode.cauchy
+        | "student-t" => pure Mode.studentT
         | _ => throw "state distribution is unsupported"
       options := { options with mode, modeCount := if mode == .uniform then 0 else 1 }
 
@@ -390,11 +394,16 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         let mean ← inheritFixed options.mean args "mean"
         let lambda ← inheritFixed options.lambda args "lambda"
         options := { options with mean, lambda }
-    | .geometric =>
+    | .geometric | .binomial =>
         if options.probability.isNone then
           if let some text ← optionalString args "p" then
-            let value ← optionToExcept "state p is invalid" (Geometric.parseProbability text)
+            let value ← optionToExcept "state p is invalid" (parseProbability text)
+            if options.mode == .geometric ∧ value.m == 0 then throw "state p is invalid"
             options := { options with probability := some { value, text } }
+        if options.mode == .binomial ∧ options.trials.isNone then
+          if let some text ← optionalString args "trials" then
+            let trials ← optionToExcept "state trials are invalid" (parseTrials text)
+            options := { options with trials := some trials }
     | .beta =>
         let alpha ← inheritFixed options.alpha args "alpha"
         let beta ← inheritFixed options.beta args "beta"
@@ -414,6 +423,14 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
           if let some text ← optionalString args "ranks" then
             let ranks ← optionToExcept "state ranks are invalid" (parseRanks text)
             options := { options with ranks := some ranks }
+    | .cauchy =>
+        let location ← inheritFixed options.location args "location"
+        let scale ← inheritFixed options.scale args "scale"
+        options := { options with location, scale }
+    | .studentT =>
+        let shape ← inheritFixed options.shape args "df"
+        let scale ← inheritFixed options.scale args "scale"
+        options := { options with shape, scale }
     | .uniform => pure ()
   for entry in [("stddev", options.stddev), ("rate", options.rate), ("scale", options.scale),
       ("lambda", options.lambda), ("alpha", options.alpha), ("beta", options.beta),

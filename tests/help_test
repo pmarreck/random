@@ -121,11 +121,13 @@ compare_case()
 echo "Testing the complete cross-implementation CLI help contract..."
 compare_case "--help" --help
 compare_case "-h" -h
-for distribution in --normalized --exponential --poisson --log-normal --beta --gamma --weibull --pareto --zipf --geometric; do
+distributions=(--normalized --exponential --poisson --log-normal --beta --gamma --weibull
+	--pareto --zipf --geometric --binomial --cauchy --student-t)
+for distribution in "${distributions[@]}"; do
 	compare_case "$distribution --help" "$distribution" --help
 done
 for renderer in --kitty --sixel; do
-	for distribution in --normalized --exponential --poisson --log-normal --beta --gamma --weibull --pareto --zipf --geometric; do
+	for distribution in "${distributions[@]}"; do
 		compare_case "$distribution $renderer --help" \
 			"$distribution" "$renderer" --help
 	done
@@ -145,12 +147,19 @@ compare_case "Weibull narrow axis" --weibull=10000 --scale=3 --view --utf8
 compare_case "Pareto lower support and 99th percentile" --pareto=2 --scale=3 --view --utf8
 compare_case "Zipf singleton rank" --zipf=2 --ranks 1 --view --utf8
 compare_case "Zipf compressed ranks" --zipf=0.875 --ranks 1048576 --view --utf8
+compare_case "Binomial unit probability" --binomial=10 --probability=1 --view --utf8
+compare_case "Binomial beta split and compressed axis" --binomial=65536 --probability=0.62 --view --utf8
+compare_case "Cauchy shifted and scaled axis" --cauchy --location=-2 --scale=3 --view --utf8
+compare_case "Student-t nonintegral degrees" --student-t=7.5 --scale=0.5 --view --utf8
 for renderer in --kitty --sixel; do
 	compare_case "exponential view via $renderer" --exponential --rate=4 --view "$renderer"
 	compare_case "Gamma view via $renderer" --gamma=0.5 --rate=2.5 --view "$renderer"
 	compare_case "Weibull view via $renderer" --weibull=1.5 --scale=3 --view "$renderer"
 	compare_case "Pareto view via $renderer" --pareto=2 --scale=3 --view "$renderer"
 	compare_case "Zipf view via $renderer" --zipf=1.5 --ranks=13 --view "$renderer"
+	compare_case "Binomial view via $renderer" --binomial=625 --probability=0.27 --view "$renderer"
+	compare_case "Cauchy view via $renderer" --cauchy --location=-2 --scale=3 --view "$renderer"
+	compare_case "Student-t view via $renderer" --student-t=7.5 --scale=0.5 --view "$renderer"
 done
 
 if [ "$fails" -ne 0 ]; then

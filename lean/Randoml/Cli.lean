@@ -104,8 +104,8 @@ def firstSome (first second : Option α) : Option α :=
   | some value => some value
   | none => second
 
-def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale probability : Option NamedFixed)
-    (ranks : Option Nat) (defaults : Bool) : Chart.Spec :=
+def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale probability location : Option NamedFixed)
+    (ranks trials : Option Nat) (defaults : Bool) : Chart.Spec :=
   let zero := fromInt 0
   let one := fromInt 1
   let two := fromInt 2
@@ -175,6 +175,30 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale prob
         second := fromInt (Int.ofNat count)
         title := "Zipf"
         parameters := s!"Parameters: exponent={shape.map (·.text) |>.getD "1"}, ranks={count}." }
+  | .binomial =>
+      let p := chooseParameter defaults probability
+      let n := if defaults then 10 else trials.getD 10
+      { kind := .binomial
+        first := fromInt (Int.ofNat n)
+        second := p.map (·.value) |>.getD (div one two)
+        title := "Binomial"
+        parameters := s!"Parameters: trials={n}, probability={p.map (·.text) |>.getD "0.5"}." }
+  | .cauchy =>
+      let location := chooseParameter defaults location
+      let scale := chooseParameter defaults scale
+      { kind := .cauchy
+        first := location.map (·.value) |>.getD zero
+        second := scale.map (·.value) |>.getD one
+        title := "Cauchy"
+        parameters := s!"Parameters: location={location.map (·.text) |>.getD "0"}, scale={scale.map (·.text) |>.getD "1"}." }
+  | .studentT =>
+      let shape := chooseParameter defaults shape
+      let scale := chooseParameter defaults scale
+      { kind := .studentT
+        first := shape.map (·.value) |>.getD (fromInt 5)
+        second := scale.map (·.value) |>.getD one
+        title := "Student-t"
+        parameters := s!"Parameters: degrees={shape.map (·.text) |>.getD "5"}, scale={scale.map (·.text) |>.getD "1"}." }
 
 def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := Id.run do
   let mut selected := if normalInvocation program then Mode.normal else .uniform
@@ -191,12 +215,17 @@ def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := 
         | "--weibull" => some .weibull
         | "--pareto" => some .pareto
         | "--zipf" => some .zipf
+        | "--binomial" => some .binomial
+        | "--cauchy" => some .cauchy
+        | "--student-t" => some .studentT
         | _ =>
             if argument.startsWith "--beta=" then some .beta
             else if argument.startsWith "--gamma=" then some .gamma
             else if argument.startsWith "--weibull=" then some .weibull
             else if argument.startsWith "--pareto=" then some .pareto
             else if argument.startsWith "--zipf=" then some .zipf
+            else if argument.startsWith "--binomial=" then some .binomial
+            else if argument.startsWith "--student-t=" then some .studentT
             else none
       if let some candidate := candidate then
         if selected != .uniform ∧ selected != candidate then return .uniform
@@ -236,6 +265,9 @@ def embeddedKey : Mode → String
   | .weibull => "weibull"
   | .pareto => "pareto"
   | .zipf => "zipf"
+  | .binomial => "binomial"
+  | .cauchy => "cauchy"
+  | .studentT => "student_t"
   | .uniform => ""
 
 def renderEmbeddedKitty (chart : GeneratedCharts.EmbeddedChart) (tmux : Bool) :
@@ -327,6 +359,9 @@ def helpText (program : String) : String :=
     "      --weibull[=K]   Weibull distribution; default shape 2, scale 1",
     "      --pareto[=K]    Pareto distribution; default shape 2, scale 1",
     "      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000",
+    "      --binomial[=N]  Binomial successes; default trials 10, probability 0.5",
+    "      --cauchy        Cauchy distribution; default location 0, scale 1",
+    "      --student-t[=D] Student-t distribution; default degrees 5, scale 1",
     "",
     "Stdin operations:",
     "      --choose        Pick one random item from stdin",
@@ -355,10 +390,11 @@ def helpText (program : String) : String :=
     "      --mean M        Set mean for normal/log-normal; Poisson lambda alias",
     "      --stddev S      Set stddev for normal/log-normal",
     "      --rate R        Set exponential or Gamma rate",
-    "      --scale S       Set Weibull or Pareto scale",
+    "      --scale S       Set Weibull, Pareto, Cauchy, or Student-t scale",
+    "      --location L    Set the Cauchy location",
     "      --ranks N       Set the number of ranks for finite Zipf",
     "      --lambda L      Set Poisson lambda (clearer alias for --mean)",
-    "      --probability P Set geometric success probability; accepts 1e-20 or 2^-100",
+    "      --probability P Set geometric or binomial success probability; accepts 1e-20 or 2^-100",
     "      --alpha A       Set alpha for beta distribution",
     "      --test          Run the test suite",
     "",
@@ -499,6 +535,19 @@ def generate (options : Options) (source : CliSource.Source)
       match ← CliSource.zipf source plan with
       | .error message => pure (.error message)
       | .ok (value, source) => pure (.ok (.integer value, source))
+  | .binomial =>
+      match ← CliSource.binomial source (options.trials.getD 10)
+          (options.probability.map (·.value) |>.getD (div one two)) with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.integer (Int.ofNat value), source))
+  | .cauchy | .studentT =>
+      let degrees := if options.mode == .cauchy then one else
+        options.shape.map (·.value) |>.getD (fromInt 5)
+      match ← CliSource.studentT source degrees
+          (options.scale.map (·.value) |>.getD one)
+          (options.location.map (·.value) |>.getD Value.zero) with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.fixed value, source))
 
 def generatedText (options : Options) : Generated → Except String String
   | .count value => pure (if options.encoding == .hex then String.ofList (Nat.toDigits 16 value) else toString value)
@@ -607,6 +656,9 @@ def modeName : Mode → String
   | .weibull => "weibull"
   | .pareto => "pareto"
   | .zipf => "zipf"
+  | .binomial => "binomial"
+  | .cauchy => "cauchy"
+  | .studentT => "student-t"
 
 def asciiWhitespace (byte : UInt8) : Bool :=
   byte = 9 ∨ byte = 10 ∨ byte = 11 ∨ byte = 12 ∨ byte = 13 ∨ byte = 32
@@ -767,7 +819,7 @@ def stateNeedsPrecision (options : Options) : Bool :=
   !options.binary &&
     (options.mode == .exponential || options.mode == .logNormal ||
       options.mode == .beta || options.mode == .gamma || options.mode == .weibull ||
-      options.mode == .pareto)
+      options.mode == .pareto || options.mode == .cauchy || options.mode == .studentT)
 
 theorem binary_state_needs_no_precision (options : Options) (h : options.binary = true) :
     stateNeedsPrecision options = false := by
@@ -821,6 +873,15 @@ def canonicalArgs (options : Options) (bounds : Option (Int × Int × Nat)) :
   | .zipf =>
       fields := pushStringField fields "shape" (options.shape.map (·.text) |>.getD "1")
       fields := pushStringField fields "ranks" (toString (options.ranks.getD 1000))
+  | .binomial =>
+      fields := pushStringField fields "trials" (toString (options.trials.getD 10))
+      fields := pushStringField fields "p" (options.probability.map (·.text) |>.getD "0.5")
+  | .cauchy =>
+      fields := pushStringField fields "location" (options.location.map (·.text) |>.getD "0")
+      fields := pushStringField fields "scale" (options.scale.map (·.text) |>.getD "1")
+  | .studentT =>
+      fields := pushStringField fields "df" (options.shape.map (·.text) |>.getD "5")
+      fields := pushStringField fields "scale" (options.scale.map (·.text) |>.getD "1")
   | .uniform => pure ()
   if stateNeedsPrecision options then
     fields := pushStringField fields "precision" (toString options.precision)
@@ -949,7 +1010,8 @@ def run (arguments : Array ByteArray) : IO (Except String Unit) := do
   if options.view then
     return ← printChart arguments
       (chartSpec options.mode options.mean options.stddev options.rate options.lambda
-        options.alpha options.beta options.shape options.scale options.probability options.ranks false) false
+        options.alpha options.beta options.shape options.scale options.probability options.location
+        options.ranks options.trials false) false
   runGeneration options
 
 @[export randoml_cli_run]

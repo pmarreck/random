@@ -1813,6 +1813,25 @@ verycommon:100"
 		(( fails++ ))
 	fi
 
+	(( tests++ ))
+	local binomial_packet binomial_zero cauchy_packet student_packet
+	binomial_packet=$(random --binomial 625 --probability=0.27 --seed 42 -c 5 --state-stdout 2>/dev/null)
+	binomial_zero=$(random --probability 0 --binomial=625 --seed 42 -c 2 --state-stdout 2>/dev/null)
+	cauchy_packet=$(random --cauchy --seed 42 -c 2 --state-stdout 2>/dev/null)
+	student_packet=$(random --student-t=1 --seed 42 -c 2 --state-stdout 2>/dev/null)
+	if [[ "$binomial_packet" != $'181\n157\n205\n161\n158\n'* ]] ||
+	   [[ "$binomial_packet" != *'"next_pos":"992","args":{"distribution":"binomial","count":"5","trials":"625","p":"0.27"'* ]] ||
+	   [[ "$binomial_zero" != $'0\n0\n'*'"next_pos":"0"'* ]] ||
+	   [[ "$cauchy_packet" != $'-0.473273186779727607\n-2.216568572622384089\n'* ]] ||
+	   [[ "$cauchy_packet" != *'"next_pos":"48","args":{"distribution":"cauchy","count":"2","location":"0","scale":"1"'* ]] ||
+	   [[ "${cauchy_packet%$'\n'*}" != "${student_packet%$'\n'*}" ]] ||
+	   [[ "$student_packet" != *'"next_pos":"48","args":{"distribution":"student-t","count":"2","df":"1","scale":"1"'* ]]; then
+		echo "✗ Binomial or Student-t family values, parameter metadata, or byte positions diverged" >&2
+		(( fails++ ))
+	else
+		echo "✓ Binomial, Cauchy, and Student-t vectors and cursors passed"
+	fi
+
 	# Test 44: Multiple distributions error
 	(( tests++ ))
 	echo "Testing multiple distributions error..."
@@ -1862,6 +1881,14 @@ verycommon:100"
 		read -r -a power_args <<<"$bad_power_law"
 		(( tests++ ))
 		assert_clean_cli_error "$bad_power_law is rejected cleanly" random "${power_args[@]}" -c 1 || (( fails++ ))
+	done
+	for bad_tail in '--binomial=-1' '--binomial=2.5' '--binomial=2097153' \
+		'--binomial --probability 1.1' '--cauchy --location NaN' '--cauchy --scale 0' \
+		'--student-t=0.5' '--student-t --location 2' '--student-t --scale 1e-12'; do
+		local bad_tail_args
+		read -r -a bad_tail_args <<<"$bad_tail"
+		(( tests++ ))
+		assert_clean_cli_error "$bad_tail is rejected cleanly" random "${bad_tail_args[@]}" -c 1 || (( fails++ ))
 	done
 
 	(( tests++ ))

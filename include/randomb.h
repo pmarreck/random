@@ -52,6 +52,9 @@ typedef struct randomb_zipf_plan {
 } randomb_zipf_plan;
 RANDOMB_API int randomb_zipf_prepare(randomb_fixed, uint32_t, randomb_zipf_plan *);
 RANDOMB_API int randomb_zipf(randomb_fill_fn, void *, const randomb_zipf_plan *, int64_t *);
+RANDOMB_API int randomb_binomial(randomb_fill_fn, void *, uint32_t, randomb_fixed, int64_t *);
+RANDOMB_API int randomb_student_t(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed, randomb_fixed *);
+RANDOMB_API int randomb_cauchy(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
 RANDOMB_API int randomb_range(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 RANDOMB_API int randomb_normal_int(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 /* Failures before success, canonical arbitrary-width unsigned BLIP v1.2.

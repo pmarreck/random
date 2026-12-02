@@ -41,7 +41,10 @@ typedef enum randomz_distribution {
 	RANDOMZ_DISTRIBUTION_GAMMA = 7,
 	RANDOMZ_DISTRIBUTION_WEIBULL = 8,
 	RANDOMZ_DISTRIBUTION_PARETO = 9,
-	RANDOMZ_DISTRIBUTION_ZIPF = 10
+	RANDOMZ_DISTRIBUTION_ZIPF = 10,
+	RANDOMZ_DISTRIBUTION_BINOMIAL = 11,
+	RANDOMZ_DISTRIBUTION_CAUCHY = 12,
+	RANDOMZ_DISTRIBUTION_STUDENT_T = 13
 } randomz_distribution;
 
 /* Caller-owned, trivially serializable, and sensitive when secretly seeded.
@@ -164,13 +167,26 @@ typedef struct randomz_zipf_plan {
 int randomz_zipf_prepare(randomz_fixed exponent, uint32_t ranks, randomz_zipf_plan *out);
 int randomz_zipf(randomz_fill_fn fill, void *context, const randomz_zipf_plan *plan, int64_t *out);
 
+/* Successes in 0..2^21 trials with probability in [0,1]. The trial count and
+ * probability endpoints are exact and can return without drawing any bytes. */
+int randomz_binomial(randomz_fill_fn fill, void *context,
+	uint32_t trials, randomz_fixed probability, int64_t *out);
+/* Location/scale Cauchy uses the same stream construction as Student-t(1).
+ * Degrees in [1,2^21), scale in [2^-20,2^21); nonzero location exponent in
+ * [-1000000,20]. Draws a standard normal first, then unit-rate gamma. */
+int randomz_student_t(randomz_fill_fn fill, void *context,
+	randomz_fixed degrees, randomz_fixed scale, randomz_fixed location, randomz_fixed *out);
+int randomz_cauchy(randomz_fill_fn fill, void *context,
+	randomz_fixed location, randomz_fixed scale, randomz_fixed *out);
+
 /* Pure, entropy-free distribution curves for visualization. `first` and
  * `second` are mean/stddev (normal and log-normal), rate/zero
  * (exponential), lambda/zero (Poisson), probability/zero (geometric), or
  * alpha/beta (beta), shape/rate (Gamma), shape/scale (Weibull and Pareto), or
- * exponent/rank count (Zipf). Heights are
+ * exponent/rank count (Zipf), trials/probability (Binomial), location/scale
+ * (Cauchy), or degrees/scale (Student-t). Heights are
  * normalized to [0,65535]. Continuous curves write `capacity` samples;
- * Poisson and Zipf write one sample per integer when that fits, otherwise a
+ * Poisson, Zipf and Binomial write one sample per integer when that fits, otherwise a
  * capacity-wide compressed curve. The caller supplies all storage. */
 int randomz_distribution_curve(randomz_distribution distribution,
 	randomz_fixed first, randomz_fixed second,

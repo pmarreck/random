@@ -64,7 +64,10 @@ typedef enum distribution {
 	DIST_GAMMA,
 	DIST_WEIBULL,
 	DIST_PARETO,
-	DIST_ZIPF
+	DIST_ZIPF,
+	DIST_BINOMIAL,
+	DIST_CAUCHY,
+	DIST_STUDENT_T
 } distribution;
 
 typedef enum chart_renderer {
@@ -130,7 +133,10 @@ typedef struct options {
 	bool beta_set;
 	bool shape_set;
 	bool ranks_set;
+	bool trials_set;
+	bool location_set;
 	uint32_t ranks;
+	uint32_t trials;
 	randomz_zipf_plan zipf_plan;
 	randomz_fixed mean;
 	randomz_fixed stddev;
@@ -141,6 +147,7 @@ typedef struct options {
 	randomz_fixed alpha;
 	randomz_fixed beta;
 	randomz_fixed shape;
+	randomz_fixed location;
 	const char *mean_text;
 	const char *stddev_text;
 	const char *rate_text;
@@ -150,6 +157,7 @@ typedef struct options {
 	const char *alpha_text;
 	const char *beta_text;
 	const char *shape_text;
+	const char *location_text;
 } options;
 
 typedef struct entropy_source {
@@ -210,6 +218,18 @@ static void print_errorf(const char *format, ...)
 static int parse_fixed_arg(const char *text, randomz_fixed *out)
 {
 	return randomz_fixed_parse(text, strlen(text), out);
+}
+
+static int parse_probability_arg(const char *text, randomz_fixed *out)
+{
+	randomz_fixed zero;
+	/* The geometric API intentionally excludes zero; binomial permits it.
+	 * Distribution-dependent rejection happens after all flags are known. */
+	if (parse_fixed_arg(text, &zero) == RANDOMZ_OK && zero.m == 0) {
+		*out = zero;
+		return RANDOMZ_OK;
+	}
+	return randomz_geometric_probability_parse(text, strlen(text), out);
 }
 
 static int parse_safe_int(const char *text, int64_t *out)
@@ -500,6 +520,9 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --weibull[=K]   Weibull distribution; default shape 2, scale 1");
 	puts("      --pareto[=K]    Pareto distribution; default shape 2, scale 1");
 	puts("      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000");
+	puts("      --binomial[=N]  Binomial successes; default trials 10, probability 0.5");
+	puts("      --cauchy        Cauchy distribution; default location 0, scale 1");
+	puts("      --student-t[=D] Student-t distribution; default degrees 5, scale 1");
 	puts("");
 	puts("Stdin operations:");
 	puts("      --choose        Pick one random item from stdin");
@@ -528,10 +551,11 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --mean M        Set mean for normal/log-normal; Poisson lambda alias");
 	puts("      --stddev S      Set stddev for normal/log-normal");
 	puts("      --rate R        Set exponential or Gamma rate");
-	puts("      --scale S       Set Weibull or Pareto scale");
+	puts("      --scale S       Set Weibull, Pareto, Cauchy, or Student-t scale");
+	puts("      --location L    Set the Cauchy location");
 	puts("      --ranks N       Set the number of ranks for finite Zipf");
 	puts("      --lambda L      Set Poisson lambda (clearer alias for --mean)");
-	puts("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100");
+	puts("      --probability P Set geometric or binomial success probability; accepts 1e-20 or 2^-100");
 	puts("      --alpha A       Set alpha for beta distribution");
 	puts("      --test          Run the test suite");
 	puts("");
@@ -594,6 +618,12 @@ static distribution help_distribution_from_args(int argc, char **argv)
 			candidate = DIST_PARETO;
 		} else if (strcmp(argv[i], "--zipf") == 0 || strncmp(argv[i], "--zipf=", 7) == 0) {
 			candidate = DIST_ZIPF;
+		} else if (strcmp(argv[i], "--binomial") == 0 || strncmp(argv[i], "--binomial=", 11) == 0) {
+			candidate = DIST_BINOMIAL;
+		} else if (strcmp(argv[i], "--cauchy") == 0) {
+			candidate = DIST_CAUCHY;
+		} else if (strcmp(argv[i], "--student-t") == 0 || strncmp(argv[i], "--student-t=", 12) == 0) {
+			candidate = DIST_STUDENT_T;
 		}
 		if (candidate == DIST_UNIFORM) continue;
 		if (selected != DIST_UNIFORM && selected != candidate) return DIST_UNIFORM;
@@ -889,7 +919,7 @@ static int apply_state(options *opts, const char *range_literal)
 	}
 	static const char *const args_allowed[] = {"op", "distribution", "range", "count",
 		"mean", "stddev", "rate", "scale", "lambda", "alpha", "beta", "shape", "precision", "binary",
-		"encoding", "delim", "p", "ranks"};
+		"encoding", "delim", "p", "ranks", "trials", "df", "location"};
 	for (size_t i = 0; i < args->member_count; ++i) {
 		if (!json_key_allowed(args->members[i].key, args_allowed,
 			sizeof(args_allowed) / sizeof(args_allowed[0]))) {
@@ -921,6 +951,9 @@ static int apply_state(options *opts, const char *range_literal)
 			else if (strcmp(dist, "weibull") == 0) opts->dist = DIST_WEIBULL;
 			else if (strcmp(dist, "pareto") == 0) opts->dist = DIST_PARETO;
 			else if (strcmp(dist, "zipf") == 0) opts->dist = DIST_ZIPF;
+			else if (strcmp(dist, "binomial") == 0) opts->dist = DIST_BINOMIAL;
+			else if (strcmp(dist, "cauchy") == 0) opts->dist = DIST_CAUCHY;
+			else if (strcmp(dist, "student-t") == 0) opts->dist = DIST_STUDENT_T;
 			else { print_error("state distribution is unsupported"); return 1; }
 			opts->dist_count = opts->dist == DIST_UNIFORM ? 0 : 1;
 		}
@@ -975,11 +1008,12 @@ static int apply_state(options *opts, const char *range_literal)
 		print_error("state binary must be boolean"); return 1;
 	}
 	int fixed_error = 0;
-	if (opts->dist == DIST_GEOMETRIC && !opts->probability_set) {
+	if ((opts->dist == DIST_GEOMETRIC || opts->dist == DIST_BINOMIAL) && !opts->probability_set) {
 		text = json_string(args, "p", false, error, sizeof(error));
 		if (text == &json_type_error_marker) { print_error(error); return 1; }
 		if (text != NULL) {
-			if (randomz_geometric_probability_parse(text, strlen(text), &opts->probability) != RANDOMZ_OK) {
+			if (parse_probability_arg(text, &opts->probability) != RANDOMZ_OK ||
+				(opts->dist == DIST_GEOMETRIC && opts->probability.m == 0)) {
 				print_error("state p is invalid"); return 1;
 			}
 			opts->probability_set = true;
@@ -1024,6 +1058,30 @@ static int apply_state(options *opts, const char *range_literal)
 				opts->ranks = (uint32_t)ranks;
 			}
 		}
+		break;
+	case DIST_BINOMIAL:
+		if (!opts->trials_set) {
+			int64_t trials;
+			text = json_string(args, "trials", false, error, sizeof(error));
+			if (text == &json_type_error_marker) { print_error(error); return 1; }
+			if (text != NULL) {
+				if (parse_safe_int(text, &trials) != RANDOMZ_OK || trials < 0 || trials > 2097152) {
+					print_error("state trials are invalid"); return 1;
+				}
+				opts->trials_set = true;
+				opts->trials = (uint32_t)trials;
+			}
+		}
+		break;
+	case DIST_CAUCHY:
+	case DIST_STUDENT_T:
+		fixed_error = (opts->dist == DIST_CAUCHY
+			? inherit_fixed_state(args, "location", &opts->location_set, &opts->location,
+				&opts->location_text, error, sizeof(error))
+			: inherit_fixed_state(args, "df", &opts->shape_set, &opts->shape,
+				&opts->shape_text, error, sizeof(error))) ||
+			inherit_fixed_state(args, "scale", &opts->scale_set, &opts->scale,
+				&opts->scale_text, error, sizeof(error));
 		break;
 	case DIST_POISSON:
 		fixed_error = inherit_fixed_state(args, "mean", &opts->mean_set, &opts->mean,
@@ -1160,19 +1218,27 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			select_distribution(opts, DIST_GEOMETRIC);
 		} else if (strcmp(arg, "--log-normal") == 0) {
 			select_distribution(opts, DIST_LOG_NORMAL);
+		} else if (strcmp(arg, "--cauchy") == 0) {
+			select_distribution(opts, DIST_CAUCHY);
 		} else if (strcmp(arg, "--beta") == 0 || attached_option_value(arg, "--beta") != NULL ||
 			strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL ||
 			strcmp(arg, "--weibull") == 0 || attached_option_value(arg, "--weibull") != NULL ||
 			strcmp(arg, "--pareto") == 0 || attached_option_value(arg, "--pareto") != NULL ||
-			strcmp(arg, "--zipf") == 0 || attached_option_value(arg, "--zipf") != NULL) {
+			strcmp(arg, "--zipf") == 0 || attached_option_value(arg, "--zipf") != NULL ||
+			strcmp(arg, "--binomial") == 0 || attached_option_value(arg, "--binomial") != NULL ||
+			strcmp(arg, "--student-t") == 0 || attached_option_value(arg, "--student-t") != NULL) {
 			bool is_beta = strncmp(arg, "--beta", 6) == 0;
 			bool is_gamma = strncmp(arg, "--gamma", 7) == 0;
 			bool is_weibull = strncmp(arg, "--weibull", 9) == 0;
 			bool is_pareto = strncmp(arg, "--pareto", 8) == 0;
+			bool is_binomial = strncmp(arg, "--binomial", 10) == 0;
+			bool is_student_t = strncmp(arg, "--student-t", 11) == 0;
 			const char *flag = is_beta ? "--beta" : is_gamma ? "--gamma" :
-				is_weibull ? "--weibull" : is_pareto ? "--pareto" : "--zipf";
+				is_weibull ? "--weibull" : is_pareto ? "--pareto" : is_binomial ? "--binomial" :
+				is_student_t ? "--student-t" : "--zipf";
 			select_distribution(opts, is_beta ? DIST_BETA : is_gamma ? DIST_GAMMA :
-				is_weibull ? DIST_WEIBULL : is_pareto ? DIST_PARETO : DIST_ZIPF);
+				is_weibull ? DIST_WEIBULL : is_pareto ? DIST_PARETO : is_binomial ? DIST_BINOMIAL :
+				is_student_t ? DIST_STUDENT_T : DIST_ZIPF);
 			value = attached_option_value(arg, flag);
 			if (value != NULL && *value == '\0') {
 				print_errorf("%s value must be a number", flag);
@@ -1188,7 +1254,15 @@ static int parse_arguments(int argc, char **argv, options *opts)
 					&range_exclusive) == RANDOMZ_OK;
 				if (numeric || (candidate[0] != '-' && !range)) value = argv[++i];
 			}
-			if (value != NULL) {
+			if (value != NULL && is_binomial) {
+				int64_t trials;
+				if (parse_safe_int(value, &trials) != RANDOMZ_OK || trials < 0 || trials > 2097152) {
+					print_error("Binomial trials must be a whole number in [0, 2097152]");
+					return 1;
+				}
+				opts->trials_set = true;
+				opts->trials = (uint32_t)trials;
+			} else if (value != NULL) {
 				randomz_fixed *parameter = is_beta ? &opts->beta : &opts->shape;
 				if (parse_fixed_arg(value, parameter) != RANDOMZ_OK) {
 					print_errorf("%s value must be a number", flag);
@@ -1414,6 +1488,15 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			}
 			opts->lambda_set = true;
 			opts->lambda_text = value;
+		} else if (strcmp(arg, "--location") == 0 || attached_option_value(arg, "--location") != NULL) {
+			const char *message = "--location requires a number";
+			value = attached_option_value(arg, "--location");
+			if (value == NULL && require_next(argc, argv, &i, message, &value)) return 1;
+			if (parse_fixed_arg(value, &opts->location) != RANDOMZ_OK) {
+				print_error(message); return 1;
+			}
+			opts->location_set = true;
+			opts->location_text = value;
 		} else if (strcmp(arg, "--ranks") == 0 || attached_option_value(arg, "--ranks") != NULL) {
 			const char *message = "--ranks must be a whole number in [1, 1048576]";
 			int64_t ranks;
@@ -1427,7 +1510,7 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		} else if (strcmp(arg, "--probability") == 0 || attached_option_value(arg, "--probability") != NULL) {
 			value = attached_option_value(arg, "--probability");
 			if (value == NULL && require_next(argc, argv, &i, "--probability requires a number", &value)) return 1;
-			if (randomz_geometric_probability_parse(value, strlen(value), &opts->probability) != RANDOMZ_OK) {
+			if (parse_probability_arg(value, &opts->probability) != RANDOMZ_OK) {
 				print_error("--probability must be in (0,1] using decimal, scientific, or 2^N syntax"); return 1;
 			}
 			opts->probability_set = true;
@@ -1591,8 +1674,9 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		print_error("Gamma shape and rate must be in [2^-20, 2^21)");
 		return 1;
 	}
-	if (opts->scale_set && opts->dist != DIST_WEIBULL && opts->dist != DIST_PARETO) {
-		print_error("--scale requires --weibull or --pareto");
+	if (opts->scale_set && opts->dist != DIST_WEIBULL && opts->dist != DIST_PARETO &&
+		opts->dist != DIST_CAUCHY && opts->dist != DIST_STUDENT_T) {
+		print_error("--scale requires --weibull, --pareto, --cauchy, or --student-t");
 		return 1;
 	}
 	if (opts->dist == DIST_WEIBULL &&
@@ -1615,12 +1699,24 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		 (opts->shape.e == 1 && opts->shape.m != randomz_fixed_from_int(2).m))) {
 		print_error("Zipf exponent must be in [1/8, 2]"); return 1;
 	}
+	if (opts->location_set && opts->dist != DIST_CAUCHY) {
+		print_error("--location requires --cauchy"); return 1;
+	}
+	if ((opts->dist == DIST_CAUCHY || opts->dist == DIST_STUDENT_T) &&
+		((opts->location_set && (opts->location.e < -1000000 || opts->location.e > 20)) ||
+		 (opts->scale_set && (opts->scale.m <= 0 || opts->scale.e < -20 || opts->scale.e > 20)) ||
+		 (opts->shape_set && (opts->shape.m <= 0 || opts->shape.e < 0 || opts->shape.e > 20)))) {
+		print_error("Cauchy or Student-t parameters are outside the supported domain"); return 1;
+	}
 	if (opts->lambda_set && opts->dist != DIST_POISSON) {
 		print_error("--lambda requires --poisson");
 		return 1;
 	}
-	if (opts->probability_set && opts->dist != DIST_GEOMETRIC) {
-		print_error("--probability requires --geometric"); return 1;
+	if (opts->probability_set && opts->dist != DIST_GEOMETRIC && opts->dist != DIST_BINOMIAL) {
+		print_error("--probability requires --geometric or --binomial"); return 1;
+	}
+	if (opts->dist == DIST_GEOMETRIC && opts->probability_set && opts->probability.m == 0) {
+		print_error("--probability must be in (0,1] using decimal, scientific, or 2^N syntax"); return 1;
 	}
 	if (opts->dist == DIST_POISSON && opts->lambda_set && opts->mean_set) {
 		print_error("--lambda and --mean are aliases; specify only one");
@@ -1854,6 +1950,23 @@ static int generate_value(const options *opts, rng_source *source,
 			opts->scale_set ? opts->scale : fixed_integer(1), &value->fixed);
 	case DIST_ZIPF:
 		return randomz_zipf(source->fill, source->context, &opts->zipf_plan, &value->integer);
+	case DIST_BINOMIAL: {
+		randomz_fixed probability = { INT64_C(4611686018427387904), -1 };
+		if (opts->probability_set) probability = opts->probability;
+		return randomz_binomial(source->fill, source->context,
+			opts->trials_set ? opts->trials : 10, probability, &value->integer);
+	}
+	case DIST_CAUCHY:
+		value->is_fixed = true;
+		return randomz_cauchy(source->fill, source->context,
+			opts->location_set ? opts->location : fixed_integer(0),
+			opts->scale_set ? opts->scale : fixed_integer(1), &value->fixed);
+	case DIST_STUDENT_T:
+		value->is_fixed = true;
+		return randomz_student_t(source->fill, source->context,
+			opts->shape_set ? opts->shape : fixed_integer(5),
+			opts->scale_set ? opts->scale : fixed_integer(1),
+			fixed_integer(0), &value->fixed);
 	case DIST_NORMAL:
 		if (opts->mean_set || opts->stddev_set) {
 			randomz_fixed output;
@@ -2442,6 +2555,9 @@ static const char *distribution_name(distribution dist)
 	case DIST_WEIBULL: return "weibull";
 	case DIST_PARETO: return "pareto";
 	case DIST_ZIPF: return "zipf";
+	case DIST_BINOMIAL: return "binomial";
+	case DIST_CAUCHY: return "cauchy";
+	case DIST_STUDENT_T: return "student-t";
 	case DIST_UNIFORM:
 	default: return "uniform";
 	}
@@ -2503,9 +2619,19 @@ static int write_metadata(const options *opts, const randomz_drbg *drbg,
 				snprintf(number, sizeof(number), "%" PRIu32, opts->ranks_set ? opts->ranks : UINT32_C(1000));
 				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "1") ||
 					write_arg_string(stream, &first, "ranks", number)) return 1;
+			} else if (opts->dist == DIST_BINOMIAL) {
+				snprintf(number, sizeof(number), "%" PRIu32, opts->trials_set ? opts->trials : UINT32_C(10));
+				if (write_arg_string(stream, &first, "trials", number) ||
+					write_arg_string(stream, &first, "p", opts->probability_text != NULL ? opts->probability_text : "0.5")) return 1;
+			} else if (opts->dist == DIST_CAUCHY || opts->dist == DIST_STUDENT_T) {
+				if ((opts->dist == DIST_CAUCHY
+						? write_arg_string(stream, &first, "location", opts->location_text != NULL ? opts->location_text : "0")
+						: write_arg_string(stream, &first, "df", opts->shape_text != NULL ? opts->shape_text : "5")) ||
+					write_arg_string(stream, &first, "scale", opts->scale_text != NULL ? opts->scale_text : "1")) return 1;
 			}
 			if (!opts->binary_output && (opts->dist == DIST_EXPONENTIAL || opts->dist == DIST_LOG_NORMAL ||
-				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA || opts->dist == DIST_WEIBULL || opts->dist == DIST_PARETO)) {
+				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA || opts->dist == DIST_WEIBULL ||
+				opts->dist == DIST_PARETO || opts->dist == DIST_CAUCHY || opts->dist == DIST_STUDENT_T)) {
 				snprintf(number, sizeof(number), "%zu", opts->precision);
 				if (write_arg_string(stream, &first, "precision", number)) return 1;
 			}
@@ -2553,6 +2679,9 @@ static randomz_distribution public_distribution(distribution dist)
 	case DIST_WEIBULL: return RANDOMZ_DISTRIBUTION_WEIBULL;
 	case DIST_PARETO: return RANDOMZ_DISTRIBUTION_PARETO;
 	case DIST_ZIPF: return RANDOMZ_DISTRIBUTION_ZIPF;
+	case DIST_BINOMIAL: return RANDOMZ_DISTRIBUTION_BINOMIAL;
+	case DIST_CAUCHY: return RANDOMZ_DISTRIBUTION_CAUCHY;
+	case DIST_STUDENT_T: return RANDOMZ_DISTRIBUTION_STUDENT_T;
 	case DIST_UNIFORM:
 	default: return 0;
 	}
@@ -2614,6 +2743,21 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		first = opts->shape_set ? opts->shape : one;
 		second = fixed_integer(opts->ranks_set ? opts->ranks : 1000);
 		break;
+	case DIST_BINOMIAL:
+		title = "Binomial";
+		first = fixed_integer(opts->trials_set ? opts->trials : 10);
+		second = opts->probability_set ? opts->probability : (randomz_fixed){ INT64_C(4611686018427387904), -1 };
+		break;
+	case DIST_CAUCHY:
+		title = "Cauchy";
+		first = opts->location_set ? opts->location : zero;
+		second = opts->scale_set ? opts->scale : one;
+		break;
+	case DIST_STUDENT_T:
+		title = "Student-t";
+		first = opts->shape_set ? opts->shape : fixed_integer(5);
+		second = opts->scale_set ? opts->scale : one;
+		break;
 	case DIST_UNIFORM:
 	default:
 		print_error("--view requires exactly one alternate distribution");
@@ -2643,6 +2787,15 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 	} else if (opts->dist == DIST_ZIPF) {
 		printf("Parameters: exponent=%s, ranks=%" PRIu32 ".\n",
 			opts->shape_text != NULL ? opts->shape_text : "1", opts->ranks_set ? opts->ranks : UINT32_C(1000));
+	} else if (opts->dist == DIST_BINOMIAL) {
+		printf("Parameters: trials=%" PRIu32 ", probability=%s.\n", opts->trials_set ? opts->trials : UINT32_C(10),
+			opts->probability_text != NULL ? opts->probability_text : "0.5");
+	} else if (opts->dist == DIST_CAUCHY) {
+		printf("Parameters: location=%s, scale=%s.\n", opts->location_text != NULL ? opts->location_text : "0",
+			opts->scale_text != NULL ? opts->scale_text : "1");
+	} else if (opts->dist == DIST_STUDENT_T) {
+		printf("Parameters: degrees=%s, scale=%s.\n", opts->shape_text != NULL ? opts->shape_text : "5",
+			opts->scale_text != NULL ? opts->scale_text : "1");
 	} else {
 		printf("Parameters: alpha=%s, beta=%s.\n",
 			opts->alpha_text != NULL ? opts->alpha_text : "2",

@@ -12,6 +12,8 @@ import ./Chart.bend as Chart
 import ./Batch.bend as Batch
 import ./Selection.bend as Selection
 import ./PowerLaws.bend as PowerLaws
+import ./Binomial.bend as Binomial
+import ./StudentT.bend as StudentT
 
 type Request is Data:
 	NoOp{}
@@ -37,6 +39,8 @@ type Request is Data:
 	Shuffle{count_hi: U32, count_lo: U32}
 	ZipfPrepare{mh: U32, ml: U32, e: U32, ranks: U32}
 	ZipfDraw{mh: U32, ml: U32, e: U32, ranks: U32, ends: List<&2, Core.Wide>}
+	BinomialDraw{trials: U32, mh: U32, ml: U32, e: U32}
+	StudentTDraw{dh: U32, dl: U32, de: U32, sh: U32, sl: U32, se: U32, lh: U32, ll: U32, le: U32}
 
 type Response is Data:
 	Acknowledged{}
@@ -210,7 +214,7 @@ def curve_out(model: Chart.Chart) -> Response:
 			CurveOut{heights, lh, ll, le, hh, hl, he}
 
 def curve(+phase: U32, +kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +capacity: Core.Wide) -> Draw.Program(Response):
-	valid : Bool = U32.is_ge(kind, 1) && U32.is_le(kind, 10) && Fixed.valid(a) && Fixed.valid(b) &&
+	valid : Bool = U32.is_ge(kind, 1) && U32.is_le(kind, 13) && Fixed.valid(a) && Fixed.valid(b) &&
 		Bool.not(Core.u64_lt(capacity, Core.Wide{0, 2})) && Bool.not(Core.u64_lt(Core.Wide{0, 4096}, capacity))
 	Sampler.guard(Response, Core.choose_word(valid, 0, 1), u => (
 		Fixed.branch(Draw.Program(Response), U32.is_eq(phase, 0), u => Draw.pure(Response, integer_out(capacity)),
@@ -332,6 +336,15 @@ def program(request: Request) -> Draw.Program(Response):
 				plan : PowerLaws.Zipf <- Draw.checked(&2, PowerLaws.Zipf, PowerLaws.restore_zipf(Fixed.Fixed{Core.Wide{mh, ml}, e}, ranks, ends))
 				value : Core.Wide <- PowerLaws.zipf(plan)
 				return integer_out(value)
+		case BinomialDraw{trials, mh, ml, e}:
+			do Draw.Program<Response>:
+				count : U32 <- Binomial.sample(trials, Fixed.Fixed{Core.Wide{mh, ml}, e})
+				return integer_out(Core.Wide{0, count})
+		case StudentTDraw{dh, dl, de, sh, sl, se, lh, ll, le}:
+			do Draw.Program<Response>:
+				value : Fixed.Fixed <- StudentT.sample(Fixed.Fixed{Core.Wide{dh, dl}, de},
+					Fixed.Fixed{Core.Wide{sh, sl}, se}, Fixed.Fixed{Core.Wide{lh, ll}, le})
+				return number_out(value)
 
 # The host obtains this boxed function from the effect payload. Ordinary
 # function segments are compiler-flattened, including function-valued returns;

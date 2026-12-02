@@ -26,7 +26,9 @@ typedef enum randomroc_distribution {
 	RANDOMROC_DISTRIBUTION_POISSON = 3, RANDOMROC_DISTRIBUTION_LOG_NORMAL = 4,
 	RANDOMROC_DISTRIBUTION_BETA = 5, RANDOMROC_DISTRIBUTION_GEOMETRIC = 6,
 	RANDOMROC_DISTRIBUTION_GAMMA = 7, RANDOMROC_DISTRIBUTION_WEIBULL = 8,
-	RANDOMROC_DISTRIBUTION_PARETO = 9, RANDOMROC_DISTRIBUTION_ZIPF = 10
+	RANDOMROC_DISTRIBUTION_PARETO = 9, RANDOMROC_DISTRIBUTION_ZIPF = 10,
+	RANDOMROC_DISTRIBUTION_BINOMIAL = 11, RANDOMROC_DISTRIBUTION_CAUCHY = 12,
+	RANDOMROC_DISTRIBUTION_STUDENT_T = 13
 } randomroc_distribution;
 
 /* Integer-only canonical value m * 2^(e-62), with zero represented by 0/0.
@@ -59,6 +61,9 @@ typedef struct randomroc_zipf_plan {
 } randomroc_zipf_plan;
 RANDOMROC_API int randomroc_zipf_prepare(randomroc_fixed, uint32_t, randomroc_zipf_plan *);
 RANDOMROC_API int randomroc_zipf(randomroc_fill_fn, void *, const randomroc_zipf_plan *, int64_t *);
+RANDOMROC_API int randomroc_binomial(randomroc_fill_fn, void *, uint32_t, randomroc_fixed, int64_t *);
+RANDOMROC_API int randomroc_student_t(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
+RANDOMROC_API int randomroc_cauchy(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
 RANDOMROC_API int randomroc_range(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 RANDOMROC_API int randomroc_normal_int(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 /* Failures before success, canonical arbitrary-width unsigned BLIP v1.2.

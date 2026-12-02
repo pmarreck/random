@@ -12,6 +12,8 @@ import random.Chart
 import random.Batch
 import random.Selection
 import random.PowerLaws
+import random.Binomial
+import random.StudentT
 
 # The host supplies each requested byte chunk exactly once. Math, admission
 # and sampler control flow remain in the imported functional core.
@@ -126,6 +128,7 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 	}
 	if op == 32 return integer!(Draw.from_try(PowerLaws.zipf_from_ends(a, first, Host.weights!()))
 		.and_then(|plan| plan.zipf()))
+	if op == 33 return integer!(Binomial.sample(first, a))
 	if op == 16 {
 		places = first.to_u64_wrap()
 		if places > capacity or capacity - places < 3 return 4
@@ -142,6 +145,13 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 		Ok(value) => value
 		Err(_) => return 1
 	}
+	if op == 34 {
+		location = match Fixed.from_parts(first, last.to_i32_wrap()) {
+			Ok(value) => value
+			Err(_) => return 1
+		}
+		return numeric!(StudentT.sample(a, b, location))
+	}
 	if op == 17 {
 		kind = match first {
 			1 => Chart.Kind.Normal
@@ -154,6 +164,9 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 			8 => Chart.Kind.Weibull
 			9 => Chart.Kind.Pareto
 			10 => Chart.Kind.Zipf
+			11 => Chart.Kind.Binomial
+			12 => Chart.Kind.Cauchy
+			13 => Chart.Kind.StudentT
 			_ => return 1
 		}
 		if capacity < 2 or capacity > 4096 return 1

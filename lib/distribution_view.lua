@@ -287,6 +287,54 @@ local function zipf_curve(shape, ranks, capacity)
 	return heights, count, ONE, ranks, n <= capacity
 end
 
+local function binomial_curve(trials, p, capacity)
+	local n = tonumber(fx.to_int_trunc(unpack(trials)))
+	assert(n >= 0 and n <= require("binomial").max_trials and cmp(trials, fixed(n)) == 0 and
+		p[1] >= 0 and p[2] >= -1000000 and cmp(p, ONE) <= 0,
+		"binomial parameters are outside the supported domain")
+	if n == 0 or p[1] == 0 then return {MAX_HEIGHT}, 1, ZERO, ZERO, true end
+	if cmp(p, ONE) == 0 then return {MAX_HEIGHT}, 1, trials, trials, true end
+	local q = sub(ONE, p)
+	local mode = math.min(n, tonumber(fx.to_int_trunc(unpack(mul(fixed(n + 1), p)))))
+	local radius = tonumber(fx.to_int_trunc(unpack(mul(SIX, sqrt(mul(mul(trials, p), q)))))) + 1
+	local minimum, maximum = math.max(0, mode - radius), math.min(n, mode + radius)
+	local count, heights = math.min(maximum - minimum + 1, capacity), {}
+	local probability, current = ONE, mode
+	local odds = div(p, q)
+	while current > minimum do
+		probability = mul(probability, div(fixed(current), mul(fixed(n - current + 1), odds)))
+		current = current - 1
+	end
+	local denominator = count - 1
+	for i = 0, count - 1 do
+		local target = minimum + math.floor((i * (maximum - minimum) + math.floor(denominator / 2)) / denominator)
+		while current < target do
+			current = current + 1
+			if current == mode then probability = ONE
+			else probability = mul(probability, div(mul(fixed(n - current + 1), odds), fixed(current))) end
+		end
+		heights[i + 1] = height(probability)
+	end
+	return heights, count, fixed(minimum), fixed(maximum), maximum - minimum + 1 <= capacity
+end
+
+local function student_t_curve(degrees, scale, location, capacity)
+	assert(degrees[1] > 0 and degrees[2] >= 0 and degrees[2] <= 20 and
+		scale[1] > 0 and scale[2] >= -20 and scale[2] <= 20 and
+		location[2] >= -1000000 and location[2] <= 20,
+		"Student-t parameters are outside the supported domain")
+	local radius = add(SIX, div(SIX, degrees))
+	local power = neg(div(add(degrees, ONE), TWO))
+	local heights = {}
+	for i = 0, capacity - 1 do
+		local t = mul(radius, fraction(2 * i - (capacity - 1), capacity - 1))
+		local score = mul(power, ln(add(ONE, div(mul(t, t), degrees))))
+		heights[i + 1] = height(exp(score))
+	end
+	local spread = mul(radius, scale)
+	return heights, capacity, sub(location, spread), add(location, spread), false
+end
+
 function M.curve(key, first, second, capacity)
 	assert(capacity >= 2 and capacity <= 4096, "distribution view capacity out of range")
 	if key == "normal" then return normal_curve(first, second, capacity) end
@@ -299,6 +347,9 @@ function M.curve(key, first, second, capacity)
 	if key == "weibull" then return weibull_curve(first, second, capacity) end
 	if key == "pareto" then return pareto_curve(first, second, capacity) end
 	if key == "zipf" then return zipf_curve(first, second, capacity) end
+	if key == "binomial" then return binomial_curve(first, second, capacity) end
+	if key == "cauchy" then return student_t_curve(ONE, second, first, capacity) end
+	if key == "student_t" then return student_t_curve(first, second, ZERO, capacity) end
 	error("unknown distribution view: " .. tostring(key))
 end
 
@@ -358,7 +409,7 @@ local function axis_legend(key, low, high)
 	local x = {}
 	for i = 0, 4 do x[i] = tick_label((4 - i) * a + i * b) end
 	local factor = scale == 0 and "" or ("; multiply x labels by 2^%d"):format(scale)
-	local kind = (key == "poisson" or key == "geometric" or key == "zipf") and "mass" or "density"
+	local kind = (key == "poisson" or key == "geometric" or key == "zipf" or key == "binomial") and "mass" or "density"
 	return ("Horizontal axis: %s to %s (ticks: %s, %s, %s)%s.\n" ..
 		"Vertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
 		:format(x[0], x[4], x[1], x[2], x[3], factor, kind)

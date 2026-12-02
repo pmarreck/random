@@ -24,6 +24,7 @@ extern crate alloc;
 mod batch;
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 mod batch_avx2;
+mod binomial;
 mod curve;
 mod distribution;
 mod drbg;
@@ -41,9 +42,11 @@ mod kani_proofs;
 pub mod entropy;
 
 pub use batch::{BatchError, normal_int_batch};
+pub use binomial::{MAX_BINOMIAL_TRIALS, binomial};
 pub use curve::{Curve, Distribution};
 pub use distribution::{
-	beta, exponential, gamma, log_normal, normal, normal_int, poisson, range, uniform, weibull,
+	beta, cauchy, exponential, gamma, log_normal, normal, normal_int, poisson, range, student_t,
+	uniform, weibull,
 };
 pub use drbg::Drbg;
 pub use error::Error;

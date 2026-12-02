@@ -13,6 +13,8 @@ import ./Chart.bend as Chart
 import ./Batch.bend as Batch
 import ./Selection.bend as Selection
 import ./PowerLaws.bend as PowerLaws
+import ./Binomial.bend as Binomial
+import ./StudentT.bend as StudentT
 
 def new_seed(material: List<&2, U32>) -> Result<&2, &2, U32, Core.Stream>:
 	Core.new_seed(material)
@@ -82,6 +84,15 @@ def prepare_zipf(shape: Fixed.Fixed, ranks: U32) -> Result<&2, &2, U32, PowerLaw
 
 def zipf(plan: PowerLaws.Zipf) -> Draw.Program(Core.Wide):
 	PowerLaws.zipf(plan)
+
+def binomial(trials: U32, p: Fixed.Fixed) -> Draw.Program(U32):
+	Binomial.sample(trials, p)
+
+def student_t(degrees: Fixed.Fixed, scale: Fixed.Fixed, location: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	StudentT.sample(degrees, scale, location)
+
+def cauchy(location: Fixed.Fixed, scale: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	StudentT.sample(Fixed.one(), scale, location)
 
 def beta(alpha: Fixed.Fixed, shape: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.beta(alpha, shape)

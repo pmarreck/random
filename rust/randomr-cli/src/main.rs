@@ -339,6 +339,9 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 			Mode::Weibull => "weibull",
 			Mode::Pareto => "pareto",
 			Mode::Zipf => "zipf",
+			Mode::Binomial => "binomial",
+			Mode::Cauchy => "cauchy",
+			Mode::StudentT => "student-t",
 		},
 	);
 	let range_scaled = matches!(options.mode, Mode::Uniform | Mode::Normal)
@@ -440,6 +443,38 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 				&options.ranks.unwrap_or(1000).to_string(),
 			);
 		}
+		Mode::Binomial => {
+			push_string(
+				&mut fields,
+				"trials",
+				&options.trials.unwrap_or(10).to_string(),
+			);
+			push_string(
+				&mut fields,
+				"p",
+				options.probability.as_ref().map_or("0.5", |v| &v.1),
+			);
+		}
+		Mode::Cauchy | Mode::StudentT => {
+			if options.mode == Mode::Cauchy {
+				push_string(
+					&mut fields,
+					"location",
+					options.location.as_ref().map_or("0", |v| &v.1),
+				);
+			} else {
+				push_string(
+					&mut fields,
+					"df",
+					options.shape.as_ref().map_or("5", |v| &v.1),
+				);
+			}
+			push_string(
+				&mut fields,
+				"scale",
+				options.scale.as_ref().map_or("1", |v| &v.1),
+			);
+		}
 	}
 	if !options.binary
 		&& matches!(
@@ -449,6 +484,8 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 				| Mode::Beta | Mode::Gamma
 				| Mode::Weibull
 				| Mode::Pareto
+				| Mode::Cauchy
+				| Mode::StudentT
 		) {
 		push_string(&mut fields, "precision", &options.precision.to_string());
 	}
@@ -616,8 +653,40 @@ fn generate(
 				.sample(source)
 				.map_err(core_error)?,
 		),
+		Mode::Binomial => Value::Integer(
+			randomr::binomial(
+				source,
+				options.trials.unwrap_or(10),
+				options
+					.probability
+					.as_ref()
+					.map_or_else(binomial_half, |v| v.0),
+			)
+			.map_err(core_error)?,
+		),
+		Mode::Cauchy => Value::Fixed(
+			randomr::cauchy(
+				source,
+				options.location.as_ref().map_or(Fixed::ZERO, |v| v.0),
+				options.scale.as_ref().map_or(one, |v| v.0),
+			)
+			.map_err(core_error)?,
+		),
+		Mode::StudentT => Value::Fixed(
+			randomr::student_t(
+				source,
+				options.shape.as_ref().map_or(Fixed::from_i64(5), |v| v.0),
+				options.scale.as_ref().map_or(one, |v| v.0),
+				Fixed::ZERO,
+			)
+			.map_err(core_error)?,
+		),
 	};
 	Ok(result)
+}
+
+fn binomial_half() -> Fixed {
+	Fixed::from_ratio(1, 2).expect("one half is exactly representable")
 }
 
 fn core_error(error: Error) -> String {
@@ -1180,6 +1249,11 @@ fn selected_help_mode(args: &[String], program: &str) -> Mode {
 			_ if argument.starts_with("--pareto=") => Some(Mode::Pareto),
 			"--zipf" => Some(Mode::Zipf),
 			_ if argument.starts_with("--zipf=") => Some(Mode::Zipf),
+			"--binomial" => Some(Mode::Binomial),
+			_ if argument.starts_with("--binomial=") => Some(Mode::Binomial),
+			"--cauchy" => Some(Mode::Cauchy),
+			"--student-t" => Some(Mode::StudentT),
+			_ if argument.starts_with("--student-t=") => Some(Mode::StudentT),
 			_ => None,
 		};
 		if let Some(candidate) = candidate {
@@ -1228,6 +1302,9 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"      --weibull[=K]   Weibull distribution; default shape 2, scale 1\n",
 			"      --pareto[=K]    Pareto distribution; default shape 2, scale 1\n",
 			"      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000\n",
+			"      --binomial[=N]  Binomial successes; default trials 10, probability 0.5\n",
+			"      --cauchy        Cauchy distribution; default location 0, scale 1\n",
+			"      --student-t[=D] Student-t distribution; default degrees 5, scale 1\n",
 			"\n",
 			"Stdin operations:\n",
 			"      --choose        Pick one random item from stdin\n",
@@ -1256,10 +1333,11 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"      --mean M        Set mean for normal/log-normal; Poisson lambda alias\n",
 			"      --stddev S      Set stddev for normal/log-normal\n",
 			"      --rate R        Set exponential or Gamma rate\n",
-			"      --scale S       Set Weibull or Pareto scale\n",
+			"      --scale S       Set Weibull, Pareto, Cauchy, or Student-t scale\n",
+			"      --location L    Set the Cauchy location\n",
 			"      --ranks N       Set the number of ranks for finite Zipf\n",
 			"      --lambda L      Set Poisson lambda (clearer alias for --mean)\n",
-			"      --probability P Set geometric success probability; accepts 1e-20 or 2^-100\n",
+			"      --probability P Set geometric or binomial success probability; accepts 1e-20 or 2^-100\n",
 			"      --alpha A       Set alpha for beta distribution\n",
 			"      --test          Run the test suite\n",
 			"\n",
@@ -1315,6 +1393,9 @@ fn print_help_chart(args: &[String], mode: Mode) -> Result<(), String> {
 		Mode::Weibull => "weibull",
 		Mode::Pareto => "pareto",
 		Mode::Zipf => "zipf",
+		Mode::Binomial => "binomial",
+		Mode::Cauchy => "cauchy",
+		Mode::StudentT => "student_t",
 		Mode::Uniform => unreachable!(),
 	};
 	let embedded = chart::embedded(key).ok_or_else(|| "embedded chart is absent".to_owned())?;
@@ -1447,6 +1528,39 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 				options.ranks.unwrap_or(1000)
 			),
 		),
+		Mode::Binomial => (
+			"Binomial",
+			Fixed::from_i64(i64::from(options.trials.unwrap_or(10))),
+			options
+				.probability
+				.as_ref()
+				.map_or_else(binomial_half, |v| v.0),
+			format!(
+				"Parameters: trials={}, probability={}.",
+				options.trials.unwrap_or(10),
+				options.probability.as_ref().map_or("0.5", |v| &v.1)
+			),
+		),
+		Mode::Cauchy => (
+			"Cauchy",
+			options.location.as_ref().map_or(Fixed::ZERO, |v| v.0),
+			options.scale.as_ref().map_or(one, |v| v.0),
+			format!(
+				"Parameters: location={}, scale={}.",
+				options.location.as_ref().map_or("0", |v| &v.1),
+				options.scale.as_ref().map_or("1", |v| &v.1)
+			),
+		),
+		Mode::StudentT => (
+			"Student-t",
+			options.shape.as_ref().map_or(Fixed::from_i64(5), |v| v.0),
+			options.scale.as_ref().map_or(one, |v| v.0),
+			format!(
+				"Parameters: degrees={}, scale={}.",
+				options.shape.as_ref().map_or("5", |v| &v.1),
+				options.scale.as_ref().map_or("1", |v| &v.1)
+			),
+		),
 	};
 	let renderer = Renderer::select(args)?;
 	let stdout = io::stdout();
@@ -1474,6 +1588,9 @@ fn distribution(mode: Mode) -> randomr::Distribution {
 		Mode::Weibull => randomr::Distribution::Weibull,
 		Mode::Pareto => randomr::Distribution::Pareto,
 		Mode::Zipf => randomr::Distribution::Zipf,
+		Mode::Binomial => randomr::Distribution::Binomial,
+		Mode::Cauchy => randomr::Distribution::Cauchy,
+		Mode::StudentT => randomr::Distribution::StudentT,
 		Mode::Uniform => unreachable!(),
 	}
 }

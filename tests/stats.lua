@@ -459,6 +459,79 @@ local function evaluate_zipf(values, shape, ranks, quiet)
   return failures == before
 end
 
+-- Relative ideal PMF evaluated outward from the mode, not from the beta
+-- splitter or its Bernoulli draws. Starting at the mode avoids tail underflow.
+local function evaluate_binomial(values, trials, p, quiet)
+  local before, n = failures, #values
+  if n == 0 then return false end
+  local hist, support = {}, true
+  for _, value in ipairs(values) do
+    if value < 0 or value > trials or math.floor(value) ~= value then support = false
+    else hist[value] = (hist[value] or 0) + 1 end
+  end
+  check(support, "binomial integer support", "output outside integer 0..trials", quiet)
+  local mode, odds = math.floor((trials + 1)*p), p/(1-p)
+  local weights, total = {[mode] = 1}, 1
+  for k = mode - 1, 0, -1 do
+    weights[k] = weights[k+1]*(k+1)/((trials-k)*odds)
+    total = total + weights[k]
+  end
+  for k = mode + 1, trials do
+    weights[k] = weights[k-1]*(trials-k+1)*odds/k
+    total = total + weights[k]
+  end
+  local cumulative, observed, worst = 0, 0, 0
+  for k = 0, trials-1 do
+    cumulative, observed = cumulative + weights[k], observed + (hist[k] or 0)
+    local probability = cumulative/total
+    if n*math.min(probability,1-probability) >= 20 then
+      worst = math.max(worst, math.abs(observed-n*probability)/math.sqrt(n*probability*(1-probability)))
+    end
+  end
+  check(worst <= 6, "binomial ideal CDF", string.format("max |z|=%.3f", worst), quiet)
+  if not quiet then
+    print(string.format("  Binomial(%d,%g)  n=%d  max CDF |z|=%.3f  %s",
+      trials, p, n, worst, failures == before and "PASS" or "FAIL"))
+  end
+  return failures == before
+end
+
+-- t = sqrt(df) tan(theta) turns the reference integral into a finite cosine
+-- integral. This does not sample, reuse Gamma or normal code, or estimate
+-- moments (which do not exist for the Cauchy case).
+local function student_integral(theta, exponent)
+  local panels = 2048
+  local width = theta / panels
+  local sum = 1 + math.cos(theta)^exponent
+  for k = 1, panels-1 do sum = sum + (k % 2 == 0 and 2 or 4)*math.cos(k*width)^exponent end
+  return sum*width/3
+end
+
+local function evaluate_student(values, df, location, scale, quiet)
+  local before, n, finite = failures, #values, true
+  if n == 0 then return false end
+  for _, value in ipairs(values) do finite = finite and math.abs(value) < math.huge end
+  check(finite, "Student-t finite samples", nil, quiet)
+  local worst, normalization = 0, df == 1 and math.pi/2 or student_integral(math.pi/2, df-1)
+  for _, z in ipairs({-10,-5,-3,-2,-1,-0.5,0,0.5,1,2,3,5,10}) do
+    local angle = math.atan(math.abs(z) / math.sqrt(df))
+    local area = df == 1 and angle or student_integral(angle, df-1)
+    local probability = 0.5 + (z < 0 and -area or area)/(2*normalization)
+    if n*math.min(probability, 1-probability) >= 20 then
+      local observed, x = 0, location + scale*z
+      for _, value in ipairs(values) do if value <= x then observed = observed + 1 end end
+      worst = math.max(worst, math.abs(observed-n*probability)/math.sqrt(n*probability*(1-probability)))
+    end
+  end
+  local name = df == 1 and "Cauchy" or ("Student-t(%g)"):format(df)
+  check(worst <= 6, name .. " ideal CDF", string.format("max |z|=%.3f", worst), quiet)
+  if not quiet then
+    print(string.format("  %s  location=%g  scale=%g  n=%d  max CDF |z|=%.3f  %s",
+      name, location, scale, n, worst, failures == before and "PASS" or "FAIL"))
+  end
+  return failures == before
+end
+
 -- This oracle uses the ideal PMF/survival law, not the block sampler's math.
 local function evaluate_geometric(values, p, quiet)
   local mean, variance = moments(values)
@@ -572,6 +645,18 @@ for index, pair in ipairs({{1, 59}, {1.75, 997}}) do
   evaluate_zipf(read_numbers(string.format(
     "--seed %d --zipf=%g --ranks=%d --count %d", 81016 + index, shape, ranks, sample_count)), shape, ranks, false)
 end
+for index, pair in ipairs({{12, 0.75}, {625, 0.27}}) do
+  local trials, p = pair[1], pair[2]
+  evaluate_binomial(read_numbers(string.format(
+    "--seed %d --binomial=%d --probability=%g --count %d", 81018 + index, trials, p, sample_count)), trials, p, false)
+end
+evaluate_student(read_numbers(string.format("--seed 81021 --cauchy --location=-2 --scale=3 --count %d",
+  sample_count)), 1, -2, 3, false)
+for index, pair in ipairs({{2.5, 3}, {7.5, 0.5}}) do
+  local df, scale = pair[1], pair[2]
+  evaluate_student(read_numbers(string.format(
+    "--seed %d --student-t=%g --scale=%g --count %d", 81021 + index, df, scale, sample_count)), df, 0, scale, false)
+end
 for index, p in ipairs({0.25,0.5}) do
   evaluate_geometric(read_numbers(string.format(
     "--seed %d --geometric --probability %s --count %d", 81007+index,p,sample_count)), p, false)
@@ -595,6 +680,7 @@ local constant_uniform, constant_normal, constant_exp, constant_poisson = {}, {}
 local constant_lognormal, constant_beta = {}, {}
 local constant_geometric, constant_gamma, constant_weibull = {}, {}, {}
 local constant_pareto, constant_zipf = {}, {}
+local constant_binomial, constant_student = {}, {}
 for i = 1, 5000 do
   constant_uniform[i] = 0
   constant_normal[i] = 5
@@ -607,6 +693,8 @@ for i = 1, 5000 do
   constant_weibull[i] = 3 * math.sqrt(math.pi) / 2
   constant_pareto[i] = 6
   constant_zipf[i] = 12
+  constant_binomial[i] = 9
+  constant_student[i] = 0
 end
 before = failures; expect_rejected(evaluate_uniform(constant_uniform, true)); failures = before
 before = failures; expect_rejected(evaluate_rounded_normal(constant_normal, true)); failures = before
@@ -620,11 +708,14 @@ before = failures; expect_rejected(evaluate_gamma(constant_gamma, 2, 0.75, true)
 before = failures; expect_rejected(evaluate_weibull(constant_weibull, 2, 3, true)); failures = before
 before = failures; expect_rejected(evaluate_pareto(constant_pareto, 2, 3, true)); failures = before
 before = failures; expect_rejected(evaluate_zipf(constant_zipf, 1, 59, true)); failures = before
-checks = control_checks_before + 12
+before = failures; expect_rejected(evaluate_binomial(constant_binomial, 12, 0.75, true)); failures = before
+before = failures; expect_rejected(evaluate_student(constant_student, 1, 0, 1, true)); failures = before
+before = failures; expect_rejected(evaluate_student(constant_student, 7.5, 0, 1, true)); failures = before
+checks = control_checks_before + 15
 failures = controls_before
 check(control_failures == 0, "known-bad sensitivity controls",
-  string.format("%d/12 bad generators escaped", control_failures))
-print(string.format("  %-18s all-zero raw + eleven constant-shaped distributions rejected  %s",
+  string.format("%d/15 bad generators escaped", control_failures))
+print(string.format("  %-18s all-zero raw + fourteen constant-shaped distributions rejected  %s",
   "sensitivity", control_failures == 0 and "PASS" or "FAIL"))
 
 if failures > 0 then

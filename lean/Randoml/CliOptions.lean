@@ -2,6 +2,7 @@ import Randoml.Decimal
 import Randoml.Chart
 import Randoml.Geometric
 import Randoml.PowerLaws
+import Randoml.Binomial
 
 namespace Randoml.CliOptions
 
@@ -19,6 +20,9 @@ inductive Mode
   | weibull
   | pareto
   | zipf
+  | binomial
+  | cauchy
+  | studentT
 deriving BEq, Repr
 
 inductive Operation
@@ -86,6 +90,8 @@ structure Options where
   beta : Option NamedFixed := none
   shape : Option NamedFixed := none
   ranks : Option Nat := none
+  trials : Option Nat := none
+  location : Option NamedFixed := none
   zipfPlan : Option Zipf := none
   view : Bool := false
   renderer : Option Chart.Renderer := none
@@ -229,13 +235,23 @@ def optionToExcept (message : ε) : Option α → Except ε α
   | some value => pure value
   | none => throw message
 
+def parseProbability (text : String) : Option Value :=
+  if Decimal.parse text == some Value.zero then some Value.zero
+  else Geometric.parseProbability text
+
+def parseTrials (text : String) : Option Nat := do
+  let n ← Decimal.parseInt text
+  if 0 ≤ n ∧ n.toNat ≤ Randoml.Binomial.maxTrials then pure n.toNat else none
+
 def setFixed (options : Options) (name text : String) : Except String Options := do
   if name = "--probability" then
     let value ← optionToExcept "--probability must be in (0,1] using decimal, scientific, or 2^N syntax"
-      (Geometric.parseProbability text)
+      (parseProbability text)
     return { options with probability := some { value, text } }
   if text.isEmpty then throw s!"{name} requires a number"
-  let value ← optionToExcept s!"{name} value must be a number" (Decimal.parse text)
+  let value ← optionToExcept
+    (if name == "--location" then "--location requires a number" else s!"{name} value must be a number")
+    (Decimal.parse text)
   let named := { value, text }
   match name with
   | "--mean" => pure { options with mean := some named }
@@ -248,6 +264,7 @@ def setFixed (options : Options) (name text : String) : Except String Options :=
   | "--scale" =>
       if value.m ≤ 0 then throw "--scale must be positive"
       pure { options with scale := some named }
+  | "--location" => pure { options with location := some named }
   | "--lambda" =>
       if value.m ≤ 0 then throw "--lambda must be positive"
       pure { options with lambda := some named }
@@ -257,6 +274,9 @@ def setFixed (options : Options) (name text : String) : Except String Options :=
   | _ => throw s!"unknown numeric option: {name}"
 
 def setShape (options : Options) (flag text : String) : Except String Options := do
+  if flag == "--binomial" ∧ !text.isEmpty then
+    let trials ← optionToExcept "Binomial trials must be a whole number in [0, 2097152]" (parseTrials text)
+    return { options with trials := some trials }
   let value ← optionToExcept s!"{flag} value must be a number" (Decimal.parse text)
   if value.m ≤ 0 then throw s!"{flag} parameter must be positive"
   if flag == "--beta" then pure { options with beta := some { value, text } }
@@ -295,6 +315,8 @@ private def shapeMode (flag : String) : Mode :=
   | "--weibull" => .weibull
   | "--pareto" => .pareto
   | "--zipf" => .zipf
+  | "--binomial" => .binomial
+  | "--student-t" => .studentT
   | _ => .beta
 
 def validate (options : Options) (stateApplied : Bool := false) : Except String Options := do
@@ -331,8 +353,9 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
       if parameter.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
         throw "Gamma shape and rate must be in [2^-20, 2^21)"
   if options.scale.isSome ∧ options.mode != .weibull ∧ options.mode != .pareto ∧
+      options.mode != .cauchy ∧ options.mode != .studentT ∧
       (options.state.isNone ∨ stateApplied) then
-    throw "--scale requires --weibull or --pareto"
+    throw "--scale requires --weibull, --pareto, --cauchy, or --student-t"
   if options.mode == .weibull then
     if options.shape.any (fun named => named.value.e < -3 ∨ named.value.e > 20) ∨
         options.scale.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
@@ -343,11 +366,20 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
       throw "Pareto shape must be in [1, 2^21) and scale in [2^-20, 2^21)"
   if options.ranks.isSome ∧ options.mode != .zipf ∧ (options.state.isNone ∨ stateApplied) then
     throw "--ranks requires --zipf"
+  if options.location.isSome ∧ options.mode != .cauchy ∧ (options.state.isNone ∨ stateApplied) then
+    throw "--location requires --cauchy"
+  if options.mode == .cauchy ∨ options.mode == .studentT then
+    if options.location.any (fun v => v.value.e < -1000000 ∨ v.value.e > 20) ∨
+       options.scale.any (fun v => v.value.e < -20 ∨ v.value.e > 20) ∨
+       options.shape.any (fun v => v.value.e < 0 ∨ v.value.e > 20) then
+      throw "Cauchy or Student-t parameters are outside the supported domain"
   if options.lambda.isSome ∧ options.mode != .poisson then
     throw "--lambda requires --poisson"
-  if options.probability.isSome ∧ options.mode != .geometric ∧
+  if options.probability.isSome ∧ options.mode != .geometric ∧ options.mode != .binomial ∧
       (options.state.isNone ∨ stateApplied) then
-    throw "--probability requires --geometric"
+    throw "--probability requires --geometric or --binomial"
+  if options.mode == .geometric ∧ options.probability.any (fun item => item.value.m == 0) then
+    throw "--probability must be in (0,1] using decimal, scientific, or 2^N syntax"
   if options.mode == .poisson ∧ options.lambda.isSome ∧ options.mean.isSome then
     throw "--lambda and --mean are aliases; specify only one"
   if options.alpha.isSome ∧ options.mode != .beta then
@@ -425,6 +457,7 @@ def parse (arguments : Array ByteArray) : Except String Options := do
     | "--exponential" => options := selectMode options .exponential
     | "--poisson" => options := selectMode options .poisson
     | "--geometric" => options := selectMode options .geometric
+    | "--cauchy" => options := selectMode options .cauchy
     | "--log-normal" => options := selectMode options .logNormal
     | "--choose" => options := selectOperation options .choose
     | "--shuffle" => options := selectOperation options .shuffle
@@ -476,7 +509,7 @@ def parse (arguments : Array ByteArray) : Except String Options := do
               request := .inline candidate
               nextIndex := cursor + 2
         options := { options with state := some request, deterministic := true, generationSeen := true }
-    | "--mean" | "--stddev" | "--rate" | "--scale" | "--lambda" | "--alpha" | "--probability" =>
+    | "--mean" | "--stddev" | "--rate" | "--scale" | "--lambda" | "--alpha" | "--probability" | "--location" =>
         if arguments.size ≤ cursor + 1 then throw s!"{argument} requires a number"
         let value ← requireText arguments[cursor + 1]!
         options ← setFixed options argument value
@@ -487,7 +520,7 @@ def parse (arguments : Array ByteArray) : Except String Options := do
         let ranks ← optionToExcept ranksError (parseRanks value)
         options := { options with ranks := some ranks }
         nextIndex := cursor + 2
-    | "--beta" | "--gamma" | "--weibull" | "--pareto" | "--zipf" =>
+    | "--beta" | "--gamma" | "--weibull" | "--pareto" | "--zipf" | "--binomial" | "--student-t" =>
         options := selectMode options (shapeMode argument)
         if cursor + 1 < arguments.size then
           if let some candidate := text? arguments[cursor + 1]! then
@@ -511,6 +544,12 @@ def parse (arguments : Array ByteArray) : Except String Options := do
         else if let some value := attached argument "--zipf" then
           options := selectMode options .zipf
           options ← setShape options "--zipf" value
+        else if let some value := attached argument "--binomial" then
+          options := selectMode options .binomial
+          options ← setShape options "--binomial" value
+        else if let some value := attached argument "--student-t" then
+          options := selectMode options .studentT
+          options ← setShape options "--student-t" value
         else if let some value := attached argument "--ranks" then
           let ranks ← optionToExcept ranksError (parseRanks value)
           options := { options with ranks := some ranks }
@@ -539,7 +578,7 @@ def parse (arguments : Array ByteArray) : Except String Options := do
           options := { options with state := some (if value = "-" then .stdin else .inline value), deterministic := true, generationSeen := true }
         else
           let mut matched := false
-          for name in ["--mean", "--stddev", "--rate", "--scale", "--lambda", "--alpha", "--probability"] do
+          for name in ["--mean", "--stddev", "--rate", "--scale", "--lambda", "--alpha", "--probability", "--location"] do
             if let some value := attached argument name then
               options ← setFixed options name value
               matched := true
