@@ -40,6 +40,16 @@ assert_refused() {
 }
 plan_text() { printf '%s\n' "${RB_PLAN[@]}"; }
 
+# `uname -m` describes Git Bash's process, not necessarily the Windows PE
+# being exercised. These minimal headers need no foreign loader or compiler.
+source "$root/tests/cli_test_setup.sh"
+printf 'MZ%058d\100\000\000\000PE\000\000\144\252' 0 >"$work/arm.exe"
+printf 'MZ%058d\100\000\000\000PE\000\000\144\206' 0 >"$work/x64.exe"
+printf 'MZ%058d\100\000\000\000XX\000\000\144\252' 0 >"$work/invalid.exe"
+assert_equal "$(cli_test_windows_arch "$work/arm.exe")" arm64 'ARM64 PE identifies the tested process under emulated Bash'
+assert_equal "$(cli_test_windows_arch "$work/x64.exe")" amd64 'AMD64 PE identifies the tested process under native ARM64 Bash'
+assert_refused cli_test_windows_arch "$work/invalid.exe"
+
 # Preprocess the production C identity mapping for every declared compiler
 # target/ABI; no foreign executable is run and no runtime env is consulted.
 printf 'RANDOM_BUILD_ID\n' >"$work/identity.c"

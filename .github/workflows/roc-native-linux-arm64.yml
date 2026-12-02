@@ -1,0 +1,36 @@
+name: Roc native Linux ARM64 qualification
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/roc-native-linux-arm64.yml
+      - 'roc/**'
+      - 'src/**'
+      - 'include/**'
+      - 'nix/**'
+      - 'lib/**'
+      - 'luajit/**'
+      - 'tests/**'
+      - build.zig
+      - build.zig.zon
+      - flake.nix
+      - flake.lock
+
+permissions:
+  contents: read
+
+jobs:
+  run-native-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Execute the installed Roc CLI and a separately linked C ABI consumer
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -s)/$(uname -m)" = Linux/aarch64
+          nix build --no-link --print-build-logs --no-update-lock-file \
+            .#checks.aarch64-linux.roc-native

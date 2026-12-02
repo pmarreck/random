@@ -72,18 +72,30 @@ check_prefix() {
 	shift 4
 	result=$( {
 		if [ "${STREAM_TEST_IGNORE_SIGPIPE:-0}" = 1 ]; then trap '' PIPE; fi
-		( if [ -n "${STREAM_TEST_MEMORY_KIB:-}" ]; then
-			if [ "${STREAM_TEST_RSS_ONLY:-0}" != 1 ]; then
-				ulimit -v "$STREAM_TEST_MEMORY_KIB" || exit 1
-			fi
-			# Lean reserves a 1 GiB runtime thread stack even with no task
-			# workers. Measure actual peak residency; do not rewrite its runtime.
-			export LEAN_NUM_THREADS=0
-			exec time -q -f 'maxrss=%M' timeout 20 "$cli" "$@"
-		  fi
-		  exec timeout 20 "$cli" "$@" ) | head "$unit" "$amount" | sha256sum
+		# GNU time emits the report in fragments; sharing a pipe with
+		# sha256sum can splice those fragments into the digest even if both
+		# outputs are individually correct. Capture each lane separately.
+		exec 3>&1
+		payload=$( {
+			exec 4>&1
+			report=$( (
+				if [ -n "${STREAM_TEST_MEMORY_KIB:-}" ]; then
+					if [ "${STREAM_TEST_RSS_ONLY:-0}" != 1 ]; then
+						ulimit -v "$STREAM_TEST_MEMORY_KIB" || exit 1
+					fi
+					# Measure Lean's actual residency without changing its stack.
+					export LEAN_NUM_THREADS=0
+					exec time -q -f 'maxrss=%M' timeout 20 "$cli" "$@"
+				fi
+				exec timeout 20 "$cli" "$@"
+			) 2>&1 >&4 3>&- 4>&- )
+			producer_status=$?
+			if [ -n "$report" ]; then printf '%s\n' "$report" >&3; fi
+			exit "$producer_status"
+		} | head "$unit" "$amount" | sha256sum
 		statuses=("${PIPESTATUS[@]}")
-		printf 'producer=%s consumer=%s digest=%s\n' "${statuses[0]}" "${statuses[1]}" "${statuses[2]}"
+		printf 'producer=%s consumer=%s digest=%s\n' "${statuses[0]}" "${statuses[1]}" "${statuses[2]}" )
+		printf '%s\n' "$payload"
 	} 2>&1)
 	checks=$((checks + 1))
 	if [ -n "${STREAM_TEST_MEMORY_KIB:-}" ]; then

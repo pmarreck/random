@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Qualify the Nix-built Zig product, not a native compiler rebuild.
+set -u
+set -o pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+source "$root/build-support/core.sh"
+source "$root/build-support/fs.sh"
+source "$root/tests/fixture-cleanup.sh"
+fail() { printf 'Windows ARM64 publication: %s\n' "$*" >&2; exit 1; }
+
+[ "$#" -eq 1 ] || fail 'expected the unpacked Nix build product'
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*) ;;
+	*) fail 'this check requires a native Windows ARM64 kernel' ;;
+esac
+arch="$(pwsh -NoProfile -NonInteractive -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()' | tr -d '\r')" ||
+	fail 'could not inspect the Windows kernel architecture'
+[ "$arch" = Arm64 ] || fail "expected an ARM64 Windows kernel, got $arch"
+if ! command -v ar >/dev/null; then
+	command -v llvm-ar >/dev/null || fail 'Git Bash ar or LLVM llvm-ar is required to verify the delivered archive'
+	ar() { llvm-ar "$@"; }
+fi
+input="$(cd -- "$1" && pwd -P)" || fail 'product path does not exist'
+work="$(mktemp -d "${TMPDIR:-/tmp}/random-win-arm64.XXXXXX")" || exit 1
+trap 'test_trash_on_exit "$work"' EXIT
+product="$work/input with spaces"
+isolated="$work/publication root"
+elsewhere="$work/unrelated working directory"
+mkdir -p -- "$product" "$isolated" "$elsewhere" || exit 1
+cp -LR -- "$input/." "$product/" || exit 1
+printf 'zig\n' >"$isolated/CANONICAL_IMPL" || exit 1
+[ -f "$isolated/canonical_impl" ] || fail 'the test filesystem must be case-insensitive'
+
+# This package includes the independently consumable library as a real PE DLL,
+# even though the CLI itself links the core statically.
+rb_inspect_binary "$product/bin/randomz.dll" mswin-arm64 gnu || fail 'missing or wrong-architecture input DLL'
+pub="$(rb_publish "$isolated" zig 'zig|mswin-arm64|gnu|ReleaseFast|aarch64-windows-gnu' "$product" copy)" ||
+	fail 'copy publication failed'
+[ "$pub" = "$isolated/bin/mswin-arm64" ] && [ ! -L "$pub" ] || fail 'invalid publication path'
+for binary in "$pub"/{random,nrandom,drandom,randomz,nrandomz,drandomz}.exe; do
+	[ ! -L "$binary" ] && rb_inspect_binary "$binary" mswin-arm64 gnu || fail "wrong published executable: $binary"
+done
+for entry in "$product"/bin/*; do
+	case "${entry##*/}" in
+		*.dll|*.DLL) cmp -s -- "$entry" "$pub/${entry##*/}" || fail "DLL missing or changed: ${entry##*/}" ;;
+	esac
+done
+[ ! -L "$pub/randomz.dll" ] && rb_inspect_binary "$pub/randomz.dll" mswin-arm64 gnu ||
+	fail 'published randomz DLL was not copied as an ARM64 PE'
+
+# Hide the source tree; all resolution must work via the published copy.
+test_trash "$product" || exit 1
+cd -- "$elsewhere" || exit 1
+about="$("$pub/random.exe" --about)" || fail 'published executable did not run'
+[[ "$about" == *'PF=mswin-arm64 VARIANT=gnu' ]] || fail "wrong target: $about"
+deterministic="$("$pub/random.exe" --seed 42 -b --hex -c 131 2>/dev/null)" || fail 'deterministic draw failed'
+digest="$(printf '%s' "$deterministic" | sha256sum)"
+[ "${digest%% *}" = 462ad9cf0529e1b97dd89604fe3a898c73f502054e393f2ef845fd0c4a97c474 ] ||
+	fail 'deterministic stream does not match the existing Windows oracle'
+fresh="$("$pub/random.exe" --true-random -b --hex -c 32 2>/dev/null)" || fail 'native entropy draw failed'
+[[ "$fresh" =~ ^[0-9a-f]{64}$ ]] || fail 'wrong native entropy output length or encoding'
+bash "$root/tests/native-sampler-vector" "$pub/random.exe" || fail 'seeded sampler vectors differ'
+
+env -u RANDOM_TEST_FILE -u RANDOM_TEST_DEPTH -u RANDOM_TEST_CLI -u DRANDOMZ_SEED \
+	"$pub/random.exe" --test || fail 'installed self-test was not found or failed'
+printf 'PASS: ARM64 Windows kernel and PE, case-insensitive copy publication, adjacent DLLs, seeded and OS entropy, installed self-test\n'

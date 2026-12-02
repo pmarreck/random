@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Native smoke tests use these same frozen sampler and stdin vectors. The
+# three distributions using a normal draw intentionally changed in 27b626a
+# (Ziggurat); all other samples match the pre-Ziggurat 89b2213 snapshot.
+set -u
+set -o pipefail
+
+[ "$#" -eq 1 ] || { printf 'Usage: bash tests/native-sampler-vector CLI\n' >&2; exit 2; }
+cli="$1"
+failures=0
+check() {
+	local name="$1" expected="$2" output
+	shift 2
+	if ! output=$("$@" | sed $'s/\r$//' | paste -sd, -); then
+		printf 'Native sampler failed: %s\n' "$name" >&2
+		failures=$((failures + 1))
+	elif [ "$output" != "$expected" ]; then
+		printf 'Native sampler %s: expected %s, got %s\n' "$name" "$expected" "$output" >&2
+		failures=$((failures + 1))
+	fi
+}
+draw() { "$cli" -d --seed 42 -c 4 "$@"; }
+shuffle() { printf 'alpha\nbeta\ngamma\ndelta\nepsilon\n' | "$cli" --shuffle -d --seed 42; }
+
+check uniform '-1764807258,2217056284,2569581870,3882256350' draw -4000000000..4000000000
+check normal '-9,-11,-11,-14' draw --normalized --mean=-7.25 --stddev=2.5
+check exponential '0.220730620991877582,0.086013753884288555,0.001724669647158176,0.690907659747345235' draw --exponential --rate=4
+check poisson '6,4,5,9' draw --poisson --lambda=5.5
+check log-normal '0.233080472741283668,0.043518120461437991,0.062390430152903366,0.007988427479614610' draw --log-normal --mean=-0.25 --stddev=1.75
+check beta '0.153457296624279726,0.228687568135472345,0.094941246334129192,0.152059215549612151' draw --beta=7.75 --alpha=2.5
+check shuffle 'delta,alpha,epsilon,beta,gamma' shuffle
+[ "$failures" -eq 0 ] || exit 1
+printf 'PASS: seven seeded distribution and stdin vectors\n'

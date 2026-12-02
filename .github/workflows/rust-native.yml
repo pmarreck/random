@@ -29,6 +29,8 @@ jobs:
   windows-arm64:
     runs-on: windows-11-arm
     steps:
+      - name: Preserve Bash script line endings
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install pinned Rust
         run: rustup toolchain install 1.97.1 --profile minimal
@@ -51,22 +53,6 @@ jobs:
           $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
           if ($digest -ne '462ad9cf0529e1b97dd89604fe3a898c73f502054e393f2ef845fd0c4a97c474') {
             throw 'Windows ARM64 deterministic stream differs from the frozen oracle'
-          }
-          $payloadParts = @(
-            ((& .\target\release\randomr.exe -d --seed 42 -c 4 '-4000000000..4000000000') -join ',')
-            ((& .\target\release\randomr.exe -d --seed 42 --normalized --mean=-7.25 --stddev=2.5 -c 4) -join ',')
-            ((& .\target\release\randomr.exe -d --seed 42 --exponential --rate=4 -c 4) -join ',')
-            ((& .\target\release\randomr.exe -d --seed 42 --poisson --lambda=5.5 -c 4) -join ',')
-            ((& .\target\release\randomr.exe -d --seed 42 --log-normal --mean=-0.25 --stddev=1.75 -c 4) -join ',')
-            ((& .\target\release\randomr.exe -d --seed 42 --beta=7.75 --alpha=2.5 -c 4) -join ',')
-            ((@('alpha', 'beta', 'gamma', 'delta', 'epsilon') | & .\target\release\randomr.exe --shuffle -d --seed 42) -join ',')
-          )
-          $payload = $payloadParts -join '|'
-          $payloadDigest = [Convert]::ToHexString(
-            [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($payload))
-          ).ToLowerInvariant()
-          if ($payloadDigest -ne 'c161c80f3b048d94b248e08aec25259aadfdd72e3646c1627b0343801fdee4d7') {
-            throw 'Windows ARM64 distribution/stdin payload differs from the frozen oracle'
           }
           $probe = Join-Path $env:RUNNER_TEMP 'randomr-test-probe.sh'
           $probeLines = @(
@@ -91,6 +77,9 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $fresh.Length -ne 64) {
             throw 'Windows ARM64 OS-entropy runtime control failed'
           }
+      - name: Check the shared seeded sampler and stdin vectors
+        shell: bash
+        run: bash tests/native-sampler-vector ./target/release/randomr.exe
 
   macos-arm64:
     runs-on: macos-26
@@ -111,8 +100,6 @@ jobs:
           test "${#first}" -eq 262
           test "$(printf %s "$first" | shasum -a 256 | awk '{print $1}')" = \
             462ad9cf0529e1b97dd89604fe3a898c73f502054e393f2ef845fd0c4a97c474
-          payload="$(target/release/randomr -d --seed 42 -c 4 -4000000000..4000000000 | paste -sd, -)|$(target/release/randomr -d --seed 42 --normalized --mean=-7.25 --stddev=2.5 -c 4 | paste -sd, -)|$(target/release/randomr -d --seed 42 --exponential --rate=4 -c 4 | paste -sd, -)|$(target/release/randomr -d --seed 42 --poisson --lambda=5.5 -c 4 | paste -sd, -)|$(target/release/randomr -d --seed 42 --log-normal --mean=-0.25 --stddev=1.75 -c 4 | paste -sd, -)|$(target/release/randomr -d --seed 42 --beta=7.75 --alpha=2.5 -c 4 | paste -sd, -)|$(printf 'alpha\nbeta\ngamma\ndelta\nepsilon\n' | target/release/randomr --shuffle -d --seed 42 | paste -sd, -)"
-          test "$(printf %s "$payload" | shasum -a 256 | awk '{print $1}')" = \
-            c161c80f3b048d94b248e08aec25259aadfdd72e3646c1627b0343801fdee4d7
+          bash tests/native-sampler-vector ./target/release/randomr
           fresh="$(target/release/randomr --true-random --binaryoutput --hex --count 32)"
           test "${#fresh}" -eq 64

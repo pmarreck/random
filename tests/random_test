@@ -75,11 +75,11 @@ test_random() {
 	about_lines=$(printf '%s\n' "$about_output" | wc -l | tr -d ' ')
 	# Per this fleet's mandatory CLI convention (CROSS_PROJECT_CLAUDE.md):
 	# --about must show a one-line description, VERSION, and platform/arch
-	# -- not just prose. Derive the canonical names from the host rather than
+	# -- not just prose. Derive the canonical names independently rather than
 	# requiring LuaJIT merely to self-test the Zig, Rust, or Lean package.
-	# Keep these mappings synchronized with all four frontends.
-	local about_os about_arch
+	local about_os about_arch about_machine
 	local about_pf_os about_pf_arch about_conflict
+	about_machine=$(uname -m)
 	case "$(uname -s)" in
 		Darwin) about_os=OSX ;;
 		Linux) about_os=Linux ;;
@@ -91,7 +91,11 @@ test_random() {
 		SunOS) about_os=Solaris ;;
 		*) about_os=Unknown ;;
 	esac
-	case "$(uname -m)" in
+	if [ "$about_os" = Windows ] && [ -n "$CLI_TEST_TARGET" ] &&
+	   [ "${RANDOM_TEST_CLI_KIND:-zig}" != luajit ]; then
+		about_machine=$(cli_test_windows_arch "$CLI_TEST_TARGET") || about_machine=invalid-pe
+	fi
+	case "$about_machine" in
 		aarch64|arm64|ARM64) about_arch=arm64 ;;
 		x86_64|amd64|AMD64) about_arch=x64 ;;
 		i386|i486|i586|i686) about_arch=x86 ;;
@@ -103,14 +107,14 @@ test_random() {
 		MINGW*|MSYS*|CYGWIN*|Windows_NT) about_pf_os=mswin ;;
 		*) about_pf_os=unknown ;;
 	esac
-	case "$(uname -m)" in
+	case "$about_machine" in
 		aarch64|arm64|ARM64) about_pf_arch=arm64 ;;
 		x86_64|amd64|AMD64) about_pf_arch=amd64 ;;
 		*) about_pf_arch=unknown ;;
 	esac
 	about_conflict=$(PF=bogus ARCH=bogus OS=bogus PLATFORM=bogus VARIANT=bogus random --about 2>/dev/null)
 
-	if [ -n "$about_output" ] && [ "$about_lines" -eq 1 ] && [ "$about_a_output" = "$about_output" ] && \
+	if [ "$about_machine" != invalid-pe ] && [ -n "$about_output" ] && [ "$about_lines" -eq 1 ] && [ "$about_a_output" = "$about_output" ] && \
 	   [ "$about_conflict" = "$about_output" ] && \
 	   [[ "$about_output" =~ (^|[[:space:]])PF=$about_pf_os-$about_pf_arch([[:space:]]|$) ]] && \
 	   { [[ "$about_pf_os" == macos && "$about_output" != *VARIANT=* ]] || \

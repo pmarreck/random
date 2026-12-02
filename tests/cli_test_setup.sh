@@ -6,6 +6,24 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fixture-cleanup.sh"
 # the historical random/nrandom/drandom invocation names. Unset means the
 # repository's LuaJIT scripts already present on PATH.
 
+# Compiled Windows --about describes the executable, not the architecture
+# of Git Bash (which may run under emulation). Read the PE machine field.
+cli_test_windows_arch() {
+	local file="$1" magic offset header
+	magic=$(od -An -tx1 -N2 -- "$file" | tr -d ' \n')
+	offset=$(od -An -tu4 -j60 -N4 -- "$file" | tr -d ' \n')
+	if [ "$magic" = 4d5a ] && [[ "$offset" =~ ^[0-9]+$ ]] &&
+	   [ "$offset" -ge 64 ] && [ "$offset" -le 16777216 ]; then
+		header=$(od -An -tx1 -j "$offset" -N6 -- "$file" | tr -d ' \n')
+		case "$header" in
+			5045000064aa) printf 'arm64\n'; return 0 ;;
+			504500006486) printf 'amd64\n'; return 0 ;;
+		esac
+	fi
+	printf 'Cannot identify Windows architecture of %s\n' "$file" >&2
+	return 1
+}
+
 cli_test_setup() {
 	CLI_TEST_SHIM_DIR=""
 	CLI_TEST_TARGET=""

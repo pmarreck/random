@@ -1,0 +1,68 @@
+name: Zig native Windows ARM64 publication
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/zig-native-windows-arm64.yml
+      - 'build-support/**'
+      - 'include/**'
+      - 'nix/**'
+      - 'src/**'
+      - 'tests/**'
+      - build.zig
+      - build.zig.zon
+      - flake.nix
+      - flake.lock
+
+permissions:
+  contents: read
+
+jobs:
+  build-nix-product:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Build the exact commit's portable ARM64 PE package
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          product="$(nix build --no-link --print-out-paths --no-update-lock-file \
+            .#random-build-zig-mswin-arm64-gnu-ReleaseFast)"
+          test -d "$product/bin"
+          tar -C "$product" --dereference -cf "$RUNNER_TEMP/windows-arm64.tar" .
+          cd "$RUNNER_TEMP"
+          sha256sum windows-arm64.tar > windows-arm64.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: randomz-windows-arm64-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/windows-arm64.tar
+            ${{ runner.temp }}/windows-arm64.sha256
+          if-no-files-found: error
+          retention-days: 5
+
+  execute-native:
+    needs: build-nix-product
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - name: Preserve Bash script line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: randomz-windows-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/randomz-receipt
+      - name: Execute copies on the native Windows ARM64 kernel
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          receipt="$(cygpath -u "$RUNNER_TEMP")/randomz-receipt"
+          (cd "$receipt" && sha256sum -c windows-arm64.sha256)
+          mkdir "$receipt/product"
+          tar -xf "$receipt/windows-arm64.tar" -C "$receipt/product"
+          export TMPDIR="$receipt" RANDOM_TEST_TRASH_DIR="$receipt/Trash"
+          bash tests/native-windows-arm64 "$receipt/product"
