@@ -122,7 +122,8 @@ def numeric(+op: U32, +a: Fixed.Fixed, +b: Fixed.Fixed) -> Draw.Program(Response
 						u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 4), u => Sampler.log_normal(a, b),
 							u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 5), u => Sampler.beta(a, b),
 								u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 6), u => Sampler.gamma_with_rate(a, b),
-									u => Draw.reject(Fixed.Fixed, 1)))))))
+									u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 7), u => Sampler.weibull(a, b),
+										u => Draw.reject(Fixed.Fixed, 1))))))))
 			return number_out(value)
 	))
 
@@ -205,7 +206,7 @@ def curve_out(model: Chart.Chart) -> Response:
 			CurveOut{heights, lh, ll, le, hh, hl, he}
 
 def curve(+phase: U32, +kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +capacity: Core.Wide) -> Draw.Program(Response):
-	valid : Bool = U32.is_ge(kind, 1) && U32.is_le(kind, 7) && Fixed.valid(a) && Fixed.valid(b) &&
+	valid : Bool = U32.is_ge(kind, 1) && U32.is_le(kind, 8) && Fixed.valid(a) && Fixed.valid(b) &&
 		Bool.not(Core.u64_lt(capacity, Core.Wide{0, 2})) && Bool.not(Core.u64_lt(Core.Wide{0, 4096}, capacity))
 	Sampler.guard(Response, Core.choose_word(valid, 0, 1), u => (
 		Fixed.branch(Draw.Program(Response), U32.is_eq(phase, 0), u => Draw.pure(Response, integer_out(capacity)),

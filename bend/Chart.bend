@@ -269,7 +269,20 @@ def beta(alpha: Fixed.Fixed, beta_shape: Fixed.Fixed, +count: Nat) -> Result<&2,
 		rel : List<&2, U32> <- normalized(values, largest)
 		return Chart{rel, Fixed.zero(), Fixed.one(), False{}}
 
-def gamma_scores(fuel: Nat, +index: Nat, +count: Nat, +lower: Fixed.Fixed, +span: Fixed.Fixed, +power: Fixed.Fixed) -> Result<&2, &2, U32, List<&2, Fixed.Fixed>>:
+type MidpointDecay is Data:
+	Linear{}
+	Power{shape: Fixed.Fixed}
+
+def midpoint_decay(decay: MidpointDecay, t: Fixed.Fixed, log: Fixed.Fixed) -> Result<&2, &2, U32, Fixed.Fixed>:
+	match decay:
+		case Linear{}:
+			Done{t}
+		case Power{shape}:
+			do Result<&2, &2, U32, Fixed.Fixed>:
+				exponent : Fixed.Fixed <- Fixed.mul(shape, log)
+				Fixed.exp(exponent)
+
+def midpoint_scores(fuel: Nat, +index: Nat, +count: Nat, +lower: Fixed.Fixed, +span: Fixed.Fixed, +power: Fixed.Fixed, +decay: MidpointDecay) -> Result<&2, &2, U32, List<&2, Fixed.Fixed>>:
 	match fuel:
 		case 0n:
 			Done{Nil{}}
@@ -278,10 +291,11 @@ def gamma_scores(fuel: Nat, +index: Nat, +count: Nat, +lower: Fixed.Fixed, +span
 				part : Fixed.Fixed <- ratio(Nat.add(Nat.mul(2n, index), 1n), Nat.mul(2n, count))
 				step : Fixed.Fixed <- Fixed.mul(span, part)
 				+t : Fixed.Fixed <- Fixed.add(lower, step)
-				log : Fixed.Fixed <- Fixed.ln(t)
+				+log : Fixed.Fixed <- Fixed.ln(t)
 				scaled : Fixed.Fixed <- Fixed.mul(power, log)
-				value : Fixed.Fixed <- Fixed.sub(scaled, t)
-				rest : List<&2, Fixed.Fixed> <- gamma_scores(p, Nat.add(index, 1n), count, lower, span, power)
+				falloff : Fixed.Fixed <- midpoint_decay(decay, t, log)
+				value : Fixed.Fixed <- Fixed.sub(scaled, falloff)
+				rest : List<&2, Fixed.Fixed> <- midpoint_scores(p, Nat.add(index, 1n), count, lower, span, power, decay)
 				return Con{value, rest}
 
 def gamma(+shape: Fixed.Fixed, +rate: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
@@ -293,12 +307,39 @@ def gamma(+shape: Fixed.Fixed, +rate: Fixed.Fixed, +count: Nat) -> Result<&2, &2
 		+upper : Fixed.Fixed <- Fixed.add(shape, spread)
 		span : Fixed.Fixed <- Fixed.sub(upper, lower)
 		power : Fixed.Fixed <- Fixed.sub(shape, Fixed.one())
-		+values : List<&2, Fixed.Fixed> <- gamma_scores(count, 0n, count, lower, span, power)
+		+values : List<&2, Fixed.Fixed> <- midpoint_scores(count, 0n, count, lower, span, power, Linear{})
 		largest : Fixed.Fixed <- maximum(values)
 		rel : List<&2, U32> <- normalized(values, largest)
 		minimum : Fixed.Fixed <- Fixed.div(lower, rate)
 		maximum : Fixed.Fixed <- Fixed.div(upper, rate)
 		return Chart{rel, minimum, maximum, False{}}
+
+type Bounds is Data:
+	Bounds{lower: Fixed.Fixed, upper: Fixed.Fixed}
+
+def weibull_bounds(+shape: Fixed.Fixed) -> Result<&2, &2, U32, Bounds>:
+	Fixed.branch(Result<&2, &2, U32, Bounds>, Fixed.less(shape, Fixed.one()),
+		u => Done{Bounds{Fixed.zero(), Fixed.small(4)}}, u => (
+			do Result<&2, &2, U32, Bounds>:
+				+spread : Fixed.Fixed <- Fixed.div(Fixed.small(6), shape)
+				+start : Fixed.Fixed <- Fixed.sub(Fixed.one(), spread)
+				lower : Fixed.Fixed = Fixed.branch(Fixed.Fixed, Fixed.is_negative(start), u => Fixed.zero(), u => start)
+				upper : Fixed.Fixed <- Fixed.add(Fixed.one(), spread)
+				return Bounds{lower, upper}
+		))
+
+def weibull_rel(bounds: Bounds, +shape: Fixed.Fixed, +scale: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
+	match bounds:
+		case Bounds{+lower, +upper}:
+			do Result<&2, &2, U32, Chart>:
+				span : Fixed.Fixed <- Fixed.sub(upper, lower)
+				power : Fixed.Fixed <- Fixed.sub(shape, Fixed.one())
+				+values : List<&2, Fixed.Fixed> <- midpoint_scores(count, 0n, count, lower, span, power, Power{shape})
+				largest : Fixed.Fixed <- maximum(values)
+				rel : List<&2, U32> <- normalized(values, largest)
+				minimum : Fixed.Fixed <- Fixed.mul(lower, scale)
+				maximum : Fixed.Fixed <- Fixed.mul(upper, scale)
+				return Chart{rel, minimum, maximum, False{}}
 
 def positive(+value: Fixed.Fixed) -> Bool:
 	Bool.not(Fixed.is_negative(value)) && Bool.not(Fixed.is_zero(value))
@@ -335,12 +376,22 @@ def gamma_checked(+a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &
 			gamma(a, b, count)
 	))
 
+def weibull_checked(+a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
+	Count.guard(Chart, positive(a) && positive(b), u => (
+		do Result<&2, &2, U32, Chart>:
+			va : Unit <- valid_parameter(a, 4294967293, 20, True{})
+			vb : Unit <- valid_parameter(b, 4294967276, 20, True{})
+			bounds : Bounds <- weibull_bounds(a)
+			weibull_rel(bounds, a, b, count)
+	))
+
 def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
 	Count.guard(Chart, Fixed.valid(a) && Fixed.valid(b) && Nat.is_ge(count, 2n) && Nat.is_le(count, 4096n), u =>
 		Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 1), u => normal_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 4), u => log_normal_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 5), u => beta_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 7), u => gamma_checked(a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 8), u => weibull_checked(a, b, count),
 		u => Count.guard(Chart, Fixed.is_zero(b), u =>
 			Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 2), u => (
 				do Result<&2, &2, U32, Chart>:
@@ -354,4 +405,4 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 				do Result<&2, &2, U32, Chart>:
 					prepared : Geometric.Prepared <- Geometric.prepare(a)
 					geometric(a, count)
-			), u => Fail{1})))))))))
+			), u => Fail{1}))))))))))

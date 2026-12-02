@@ -102,6 +102,14 @@ Sampler :: [].{
 		}
 	}
 
+	weibull : Fixed, Fixed -> Draw(Fixed)
+	weibull = |shape, scale| {
+		match parameters(shape, scale, -3, 20, -20, 20, Bool.True, Bool.True) {
+			Err(problem) => Draw.fail(problem)
+			Ok(_) => exponential(one).and_then(|interval| Draw.from_try(weibull_value(shape, scale, interval)))
+		}
+	}
+
 	beta : Fixed, Fixed -> Draw(Fixed)
 	beta = |alpha, beta_shape| {
 		match parameters(alpha, beta_shape, -20, 20, -20, 20, Bool.True, Bool.True) {
@@ -110,6 +118,12 @@ Sampler :: [].{
 				Draw.from_try(beta_value(x, y))))
 		}
 	}
+}
+
+weibull_value : Fixed, Fixed, Fixed -> Try(Fixed, [Invalid, Numeric, DivisionByZero])
+weibull_value = |shape, scale, interval| {
+	unit = if shape.is_eq(one) interval else interval.pow(one.div(shape)?)?
+	unit.mul(scale)
 }
 
 one : Fixed

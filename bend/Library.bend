@@ -70,6 +70,9 @@ def gamma(alpha: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 def gamma_with_rate(shape: Fixed.Fixed, rate: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.gamma_with_rate(shape, rate)
 
+def weibull(shape: Fixed.Fixed, scale: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	Sampler.weibull(shape, scale)
+
 def beta(alpha: Fixed.Fixed, shape: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.beta(alpha, shape)
 

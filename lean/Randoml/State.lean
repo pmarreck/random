@@ -314,7 +314,7 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
   stringArray root "notices"
   stringArray root "warnings"
   allowedKeys args #["op", "distribution", "range", "count", "mean", "stddev",
-    "rate", "lambda", "p", "alpha", "beta", "shape", "precision", "binary", "encoding", "delim"]
+    "rate", "scale", "lambda", "p", "alpha", "beta", "shape", "precision", "binary", "encoding", "delim"]
     "unknown state args key: "
 
   let cliStdin := initial.operationCount > 0
@@ -339,6 +339,7 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         | "log-normal" => pure Mode.logNormal
         | "beta" => pure Mode.beta
         | "gamma" => pure Mode.gamma
+        | "weibull" => pure Mode.weibull
         | _ => throw "state distribution is unsupported"
       options := { options with mode, modeCount := if mode == .uniform then 0 else 1 }
 
@@ -400,8 +401,12 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         let shape ← inheritFixed options.shape args "shape"
         let rate ← inheritFixed options.rate args "rate"
         options := { options with shape, rate }
+    | .weibull =>
+        let shape ← inheritFixed options.shape args "shape"
+        let scale ← inheritFixed options.scale args "scale"
+        options := { options with shape, scale }
     | .uniform => pure ()
-  for entry in [("stddev", options.stddev), ("rate", options.rate),
+  for entry in [("stddev", options.stddev), ("rate", options.rate), ("scale", options.scale),
       ("lambda", options.lambda), ("alpha", options.alpha), ("beta", options.beta),
       ("shape", options.shape)] do
     if entry.2.any (fun value => value.value.m ≤ 0) then throw s!"state {entry.1} must be positive"

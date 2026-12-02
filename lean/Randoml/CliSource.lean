@@ -204,6 +204,20 @@ def exponential (source : Source) (rate : Value) : IO (Result Value) := do
           let some logarithm := ln? u | return .error "RNG core failed: numeric failure"
           pure (.ok (div (neg logarithm) parameters.rate.value, source))
 
+def weibull (source : Source) (shape scale : Value) : IO (Result Value) := do
+  let some parameters := WeibullParameters.create shape scale |
+    return .error "RNG core failed: invalid Weibull parameters"
+  match source with
+  | .deterministic deterministic =>
+      pure (liftCanonical deterministic (Randoml.weibull deterministic.state parameters))
+  | .entropy _ =>
+      match ← nonzeroUniform source with
+      | .error message => pure (.error message)
+      | .ok (u, source) =>
+          let some value := weibullFromUniform parameters u |
+            return .error "RNG core failed: numeric failure"
+          pure (.ok (value.value, source))
+
 private def poissonLoop : Nat → Source → Value → Value → Int → IO (Result Int)
   | 0, _, _, _, _ => pure (.error "RNG core failed: position overflow")
   | fuel + 1, source, lambda, sum, count => do

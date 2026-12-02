@@ -146,6 +146,25 @@ pub fn log_normal(
 	value.exp()
 }
 
+/// Draw a Weibull variate with shape in `[2^-3, 2^21)` and scale in
+/// `[2^-20, 2^21)`. Each successful sample consumes one four-byte word.
+pub fn weibull(source: &mut impl ByteSource, shape: Fixed, scale: Fixed) -> Result<Fixed, Error> {
+	if !shape.is_valid() || !scale.is_valid() || shape.m() <= 0 || scale.m() <= 0 {
+		return Err(Error::InvalidArgument);
+	}
+	if !shape.exponent_in(-3, 20) || !scale.exponent_in(-20, 20) {
+		return Err(Error::Numeric);
+	}
+	let one = Fixed::from_i64(1);
+	let interval = exponential(source, one)?;
+	let unit = if shape == one {
+		interval
+	} else {
+		interval.pow(one.div(shape)?)?
+	};
+	unit.mul(scale)
+}
+
 fn gamma_unit(source: &mut impl ByteSource, alpha: Fixed) -> Result<Fixed, Error> {
 	let one = Fixed::from_i64(1);
 	if alpha.m() <= 0 {
@@ -401,5 +420,25 @@ mod tests {
 			(4_707_126_315_324_751_407, -5)
 		);
 		assert_eq!(source.position(), 16);
+	}
+
+	#[test]
+	fn weibull_pins_the_value_and_single_word_cursor() {
+		let mut seed = [0_u8; 32];
+		seed[31] = 42;
+		let mut source = crate::Drbg::new(&seed);
+		let shape = Fixed::from_i64(2);
+		assert_eq!(
+			weibull(&mut source, shape, Fixed::ZERO),
+			Err(Error::InvalidArgument)
+		);
+		assert_eq!(source.position(), 0);
+		assert_eq!(
+			weibull(&mut source, shape, Fixed::from_i64(3))
+				.unwrap()
+				.parts(),
+			(6_499_983_862_804_017_580, 1)
+		);
+		assert_eq!(source.position(), 4);
 	}
 }

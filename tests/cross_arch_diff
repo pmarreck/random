@@ -331,6 +331,7 @@ CLI_CASES=(
 	"--log-normal -c 200 --stddev 2"
 	"--beta 5 --alpha 2 -c 200"
 	"--gamma=0.5 --rate=2.5 -c 200"
+	"--weibull=1.5 --scale=2.5 -c 200"
 	"--poisson --mean 40 -c 200"
 	"--poisson --lambda 40 -c 200"
 	"--geometric --probability 0.25 -c 200"

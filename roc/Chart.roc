@@ -4,7 +4,7 @@ import Geometric
 # Canonical chart geometry: integer relative heights, exact axis bounds and
 # a stem-rendering hint. Terminal, pixels and encodings live elsewhere.
 Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.{
-	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma]
+	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull]
 
 	heights : Chart -> List(U16)
 	heights = |model| model.heights
@@ -65,6 +65,11 @@ Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.
 				check_parameter(first, -20, 20, Bool.True)?
 				check_parameter(second, -20, 20, Bool.True)?
 				gamma(first, second, capacity)
+			}
+			Weibull => {
+				check_parameter(first, -3, 20, Bool.True)?
+				check_parameter(second, -20, 20, Bool.True)?
+				weibull(first, second, capacity)
 			}
 		}
 	}
@@ -279,4 +284,30 @@ gamma = |shape, rate, count| {
 		$heights = $heights.append(height(relative(score, peak)?)?)
 	}
 	Ok({ heights: $heights, x_min: minimum.div(rate)?, x_max: maximum.div(rate)?, discrete: Bool.False })
+}
+
+weibull : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+weibull = |shape, scale, count| {
+	(minimum, maximum) = if shape.compare(one) < 0 {
+		(Fixed.zero, Fixed.from_int(4))
+	} else {
+		spread = six.div(shape)?
+		start = one.sub(spread)?
+		(if start.parts().0 < 0 Fixed.zero else start, one.add(spread)?)
+	}
+	span = maximum.sub(minimum)?
+	power = shape.sub(one)?
+	var $scores = []
+	for index in 0..<count {
+		t = minimum.add(span.mul(fraction(2 * index + 1, 2 * count)?)?)?
+		log = t.ln()?
+		falloff = shape.mul(log)?.exp()?
+		$scores = $scores.append(power.mul(log)?.sub(falloff)?)
+	}
+	peak = maximum_score($scores)?
+	var $heights = []
+	for score in $scores {
+		$heights = $heights.append(height(relative(score, peak)?)?)
+	}
+	Ok({ heights: $heights, x_min: minimum.mul(scale)?, x_max: maximum.mul(scale)?, discrete: Bool.False })
 }

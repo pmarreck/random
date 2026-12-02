@@ -418,6 +418,9 @@ int randomb_beta(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_fi
 int randomb_gamma(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_fixed b, randomb_fixed *out) {
 	return rb_numeric(fill, source, 6, a, b, out, NULL);
 }
+int randomb_weibull(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_fixed b, randomb_fixed *out) {
+	return rb_numeric(fill, source, 7, a, b, out, NULL);
+}
 
 static int rb_integer(randomb_fill_fn fill, void *source, u32 op, int64_t first, int64_t last, int64_t *out) {
 	if (!fill || !out) return RANDOMB_INVALID_ARGUMENT;

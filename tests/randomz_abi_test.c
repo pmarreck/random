@@ -10,6 +10,7 @@ _Static_assert(RANDOMZ_NUMERIC_ERROR == 5, "status ABI drift");
 _Static_assert(RANDOMZ_DISTRIBUTION_NORMAL == 1, "distribution ABI drift");
 _Static_assert(RANDOMZ_DISTRIBUTION_BETA == 5, "distribution ABI drift");
 _Static_assert(RANDOMZ_DISTRIBUTION_GAMMA == 7, "distribution ABI drift");
+_Static_assert(RANDOMZ_DISTRIBUTION_WEIBULL == 8, "distribution ABI drift");
 _Static_assert(sizeof(randomz_fixed) == 16, "randomz_fixed ABI drift");
 _Static_assert(offsetof(randomz_fixed, m) == 0, "randomz_fixed.m ABI drift");
 _Static_assert(offsetof(randomz_fixed, e) == 8, "randomz_fixed.e ABI drift");
@@ -39,6 +40,14 @@ static int failed_fill(void *context, uint8_t *out, size_t count)
 	(void)out;
 	(void)count;
 	return 42;
+}
+
+static int zero_word(void *context, uint8_t *out, size_t count)
+{
+	size_t *calls = context;
+	if (count != 4 || (*calls)++ != 0) return RANDOMZ_ENTROPY_ERROR;
+	memset(out, 0, count);
+	return RANDOMZ_OK;
 }
 
 int main(void)
@@ -183,6 +192,15 @@ int main(void)
 	CHECK(state.position == 0 && sampled.m == three.m && sampled.e == three.e);
 	CHECK(randomz_gamma(drbg_fill, &state, half, gamma_rate, &sampled) == RANDOMZ_OK);
 	CHECK(state.position == 16 && sampled.m == INT64_C(4707126315324751407) && sampled.e == -5);
+	CHECK(randomz_drbg_init(&state, seed) == RANDOMZ_OK);
+	CHECK(randomz_weibull(drbg_fill, &state, two, zero, &sampled) == RANDOMZ_INVALID_ARGUMENT);
+	CHECK(randomz_weibull(drbg_fill, &state, too_small, one, &sampled) == RANDOMZ_NUMERIC_ERROR);
+	CHECK(state.position == 0 && sampled.m == INT64_C(4707126315324751407) && sampled.e == -5);
+	CHECK(randomz_weibull(drbg_fill, &state, two, three, &sampled) == RANDOMZ_OK);
+	CHECK(state.position == 4 && sampled.m == INT64_C(6499983862804017580) && sampled.e == 1);
+	size_t calls = 0;
+	CHECK(randomz_weibull(zero_word, &calls, one, one, &sampled) == RANDOMZ_OK);
+	CHECK(calls == 1 && sampled.m > 0 && sampled.e == 4); /* -ln(2^-32) lies in [16,32). */
 
 	puts("randomz C ABI conformance PASSED: layout + every public symbol");
 	return 0;

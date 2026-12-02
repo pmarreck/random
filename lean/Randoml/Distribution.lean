@@ -116,6 +116,21 @@ def GammaParameters.create (shape rate : Value) : Option GammaParameters := do
     else none
   else none
 
+structure WeibullParameters where
+  shape : Positive
+  scale : Positive
+  shapeExponent : (-3 : Int) ≤ shape.value.e ∧ shape.value.e ≤ 20
+  scaleExponent : (-20 : Int) ≤ scale.value.e ∧ scale.value.e ≤ 20
+
+def WeibullParameters.create (shape scale : Value) : Option WeibullParameters := do
+  let shape ← Positive.ofValue? shape
+  let scale ← Positive.ofValue? scale
+  if hs : (-3 : Int) ≤ shape.value.e ∧ shape.value.e ≤ 20 then
+    if ht : (-20 : Int) ≤ scale.value.e ∧ scale.value.e ≤ 20 then
+      some { shape, scale, shapeExponent := hs, scaleExponent := ht }
+    else none
+  else none
+
 def uniform (state : Drbg) : Option (Canonical × Drbg) := do
   let (draw, next) ← state.nextU32
   let value := div (fromInt (Int.ofNat draw.toNat)) (fromInt 0x100000000)
@@ -167,6 +182,20 @@ def exponential (state : Drbg)
   let logarithm ← ln? u.value
   let canonical ← Canonical.ofValue? (div (neg logarithm) parameters.rate.value)
   pure (canonical, state)
+
+def weibullFromUniform (parameters : WeibullParameters) (u : Value) : Option Canonical := do
+  let one := fromInt 1
+  if u.m ≤ 0 ∨ compare u one ≥ 0 then none else pure ()
+  let logarithm ← ln? u
+  let interval := div (neg logarithm) one
+  let shape := parameters.shape.value
+  let unit ← if compare shape one == 0 then some interval else pow? interval (div one shape)
+  Canonical.ofValue? (mul unit parameters.scale.value)
+
+def weibull (state : Drbg) (parameters : WeibullParameters) : Option (Canonical × Drbg) := do
+  let (u, state) ← nonzeroUniform state
+  let outcome ← weibullFromUniform parameters u.value
+  pure (outcome, state)
 
 private def poissonLoop : Nat → Drbg → Value → Value → Int → Option (Int × Drbg)
   | 0, _, _, _, _ => none

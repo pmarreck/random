@@ -128,6 +128,11 @@ function M.from_state(state)
 		fixed_parameter(m, e, true)
 		return distributions.exponential(m, e, function() return self:uniform() end)
 	end
+	function rng:weibull(km, ke, sm, se)
+		fixed_parameter(km, ke, true)
+		fixed_parameter(sm, se, true)
+		return distributions.weibull(km, ke, sm, se, function() return self:uniform() end)
+	end
 	function rng:poisson(m, e)
 		fixed_parameter(m, e, true)
 		assert(e <= 19, "poisson lambda is outside the supported domain")

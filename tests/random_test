@@ -1752,6 +1752,21 @@ verycommon:100"
 		(( fails++ ))
 	fi
 
+	(( tests++ ))
+	echo "Testing --weibull output, state and chart..."
+	local weibull exponential weibull_packet weibull_view
+	weibull=$(random --weibull=1 --seed 42 -c 4 2>/dev/null)
+	exponential=$(random --exponential --seed 42 -c 4 2>/dev/null)
+	weibull_packet=$(random --weibull 2 --scale=3 --seed 42 -c 4 --state-stdout 2>/dev/null)
+	weibull_view=$(random --weibull=2 --scale 3 --view --utf8 2>/dev/null)
+	if [ -z "$weibull" ] || [ "$weibull" != "$exponential" ] ||
+	   [[ "$weibull_packet" != $'2.818918650069134742\n1.759686091277187986\n0.249174852859782708\n4.987251322211908385\n'* ]] ||
+	   [[ "$weibull_packet" != *'"next_pos":"16","args":{"distribution":"weibull","count":"4","shape":"2","scale":"3"'* ]] ||
+	   [[ "$weibull_view" != *'Distribution: Weibull'*'Parameters: shape=2, scale=3.'* ]]; then
+		echo "✗ Weibull values, byte cursor, parameters, or chart diverged" >&2
+		(( fails++ ))
+	fi
+
 	# Test 44: Multiple distributions error
 	(( tests++ ))
 	echo "Testing multiple distributions error..."
@@ -1821,7 +1836,7 @@ verycommon:100"
 		(( fails++ ))
 	fi
 	local ranged_dist
-	for ranged_dist in --exponential --poisson --log-normal --beta --gamma; do
+	for ranged_dist in --exponential --poisson --log-normal --beta --gamma --weibull; do
 		if random "$ranged_dist" 0..9 >/dev/null 2>&1; then
 			echo "✗ $ranged_dist silently accepted an inapplicable range"
 			(( fails++ ))

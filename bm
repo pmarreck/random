@@ -151,6 +151,7 @@ case_names=(
 	beta
 	gamma
 	gamma_fractional
+	weibull
 )
 case_arguments=(
 	"-d --seed 42 --binaryoutput --count $raw_bytes"
@@ -168,6 +169,7 @@ case_arguments=(
 	"-d --seed 42 --beta=3 --alpha=1 --count $count"
 	"-d --seed 42 --gamma=2 --rate=0.75 --count $count"
 	"-d --seed 42 --gamma=0.5 --rate=2.5 --count $count"
+	"-d --seed 42 --weibull=1.5 --scale=2.5 --count $count"
 )
 
 require_command sha256sum

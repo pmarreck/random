@@ -25,6 +25,8 @@ pub enum Distribution {
 	Beta,
 	/// Gamma density.
 	Gamma,
+	/// Weibull density.
+	Weibull,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -78,6 +80,7 @@ impl Curve {
 			}
 			Distribution::Beta => beta_curve(first, second, count),
 			Distribution::Gamma => gamma_curve(first, second, count),
+			Distribution::Weibull => weibull_curve(first, second, count),
 		}
 	}
 }
@@ -351,6 +354,44 @@ fn gamma_curve(shape: Fixed, rate: Fixed, count: usize) -> Result<Curve, Error> 
 		heights,
 		x_min: minimum.div(rate)?,
 		x_max: maximum.div(rate)?,
+	})
+}
+
+fn weibull_curve(shape: Fixed, scale: Fixed, count: usize) -> Result<Curve, Error> {
+	require_positive(shape, -3, 20)?;
+	require_positive(scale, -20, 20)?;
+	let one = Fixed::from_i64(1);
+	let (minimum, maximum) = if shape.cmp_value(one).is_lt() {
+		(Fixed::ZERO, Fixed::from_i64(4))
+	} else {
+		let spread = Fixed::from_i64(6).div(shape)?;
+		let start = one.sub(spread)?;
+		(
+			if start.m() < 0 { Fixed::ZERO } else { start },
+			one.add(spread)?,
+		)
+	};
+	let span = maximum.sub(minimum)?;
+	let power = shape.sub(one)?;
+	let mut scores = Vec::with_capacity(count);
+	for i in 0..count {
+		let t = minimum.add(span.mul(fraction(2 * i + 1, 2 * count)?)?)?;
+		let logarithm = t.ln()?;
+		scores.push(power.mul(logarithm)?.sub(shape.mul(logarithm)?.exp()?)?);
+	}
+	let peak = scores
+		.iter()
+		.copied()
+		.max_by(|a, b| a.cmp_value(*b))
+		.ok_or(Error::Numeric)?;
+	let heights = scores
+		.into_iter()
+		.map(|score| height(relative(score, peak)?))
+		.collect::<Result<Vec<_>, Error>>()?;
+	Ok(Curve {
+		heights,
+		x_min: minimum.mul(scale)?,
+		x_max: maximum.mul(scale)?,
 	})
 }
 

@@ -235,6 +235,29 @@ local function gamma_curve(shape, rate, capacity)
 	return heights, capacity, div(minimum, rate), div(maximum, rate), false
 end
 
+local function weibull_curve(shape, scale, capacity)
+	assert(shape[1] > 0 and scale[1] > 0 and shape[2] >= -3 and shape[2] <= 20 and
+		scale[2] >= -20 and scale[2] <= 20, "weibull parameters are outside the supported domain")
+	local minimum, maximum = ZERO, FOUR
+	if cmp(shape, ONE) >= 0 then
+		local spread = div(SIX, shape)
+		minimum, maximum = sub(ONE, spread), add(ONE, spread)
+		if minimum[1] < 0 then minimum = ZERO end
+	end
+	local span, power = sub(maximum, minimum), sub(shape, ONE)
+	local scores, peak = {}, nil
+	for i = 0, capacity - 1 do
+		local t = add(minimum, mul(span, fraction(2 * i + 1, 2 * capacity)))
+		local logarithm = ln(t)
+		local score = sub(mul(power, logarithm), exp(mul(shape, logarithm)))
+		scores[i + 1] = score
+		if not peak or cmp(score, peak) > 0 then peak = score end
+	end
+	local heights = {}
+	for i = 1, capacity do heights[i] = height(relative(scores[i], peak)) end
+	return heights, capacity, mul(minimum, scale), mul(maximum, scale), false
+end
+
 function M.curve(key, first, second, capacity)
 	assert(capacity >= 2 and capacity <= 4096, "distribution view capacity out of range")
 	if key == "normal" then return normal_curve(first, second, capacity) end
@@ -244,6 +267,7 @@ function M.curve(key, first, second, capacity)
 	if key == "log_normal" then return log_normal_curve(first, second, capacity) end
 	if key == "beta" then return beta_curve(first, second, capacity) end
 	if key == "gamma" then return gamma_curve(first, second, capacity) end
+	if key == "weibull" then return weibull_curve(first, second, capacity) end
 	error("unknown distribution view: " .. tostring(key))
 end
 

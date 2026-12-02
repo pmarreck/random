@@ -40,6 +40,8 @@ RANDOMB_API int randomb_log_normal(randomb_fill_fn, void *, randomb_fixed, rando
 RANDOMB_API int randomb_beta(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
 /* Shape/rate parameterization; both parameters must be in [2^-20, 2^21). */
 RANDOMB_API int randomb_gamma(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
+/* Shape in [2^-3, 2^21), scale in [2^-20, 2^21); reads one four-byte word. */
+RANDOMB_API int randomb_weibull(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
 RANDOMB_API int randomb_range(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 RANDOMB_API int randomb_normal_int(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 /* Failures before success, canonical arbitrary-width unsigned BLIP v1.2.

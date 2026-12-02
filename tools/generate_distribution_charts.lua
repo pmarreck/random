@@ -69,6 +69,13 @@ local charts = {
 		xmin = 0, xmax = 2 + 6 * math.sqrt(2),
 		value = function(x) return x * math.exp(-x) end,
 	},
+	{
+		key = "weibull",
+		title = "Weibull",
+		parameters = "Default shape=2, scale=1; use --weibull[=K] and --scale.",
+		xmin = 0, xmax = 4,
+		value = function(x) return 2 * x * math.exp(-x*x) end,
+	},
 }
 
 local function u32be(value)
@@ -448,7 +455,7 @@ local function c_source()
 	local enum_name = {
 		normal = "DIST_NORMAL", exponential = "DIST_EXPONENTIAL",
 		poisson = "DIST_POISSON", log_normal = "DIST_LOG_NORMAL", beta = "DIST_BETA",
-		geometric = "DIST_GEOMETRIC", gamma = "DIST_GAMMA",
+		geometric = "DIST_GEOMETRIC", gamma = "DIST_GAMMA", weibull = "DIST_WEIBULL",
 	}
 	for _, chart in ipairs(charts) do
 		out[#out + 1] = "\t{"

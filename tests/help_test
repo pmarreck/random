@@ -121,11 +121,11 @@ compare_case()
 echo "Testing the complete cross-implementation CLI help contract..."
 compare_case "--help" --help
 compare_case "-h" -h
-for distribution in --normalized --exponential --poisson --log-normal --beta --gamma --geometric; do
+for distribution in --normalized --exponential --poisson --log-normal --beta --gamma --weibull --geometric; do
 	compare_case "$distribution --help" "$distribution" --help
 done
 for renderer in --kitty --sixel; do
-	for distribution in --normalized --exponential --poisson --log-normal --beta --gamma --geometric; do
+	for distribution in --normalized --exponential --poisson --log-normal --beta --gamma --weibull --geometric; do
 		compare_case "$distribution $renderer --help" \
 			"$distribution" "$renderer" --help
 	done
@@ -140,9 +140,12 @@ compare_case "wide geometric" --geometric --probability=2^-100 --view --utf8
 compare_case "beta" --beta=3 --alpha=1 --view --utf8
 compare_case "Gamma singular endpoint" --gamma=0.5 --rate 2.5 --view --utf8
 compare_case "Gamma axis away from zero" --gamma 100 --rate 4 --view --utf8
+compare_case "Weibull singular endpoint" --weibull=0.5 --scale=2 --view --utf8
+compare_case "Weibull narrow axis" --weibull=10000 --scale=3 --view --utf8
 for renderer in --kitty --sixel; do
 	compare_case "exponential view via $renderer" --exponential --rate=4 --view "$renderer"
 	compare_case "Gamma view via $renderer" --gamma=0.5 --rate=2.5 --view "$renderer"
+	compare_case "Weibull view via $renderer" --weibull=1.5 --scale=3 --view "$renderer"
 done
 
 if [ "$fails" -ne 0 ]; then

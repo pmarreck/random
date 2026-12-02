@@ -91,6 +91,7 @@ end
 assert(bounds:range(7, 7) == 7 and bounds:position() == 0)
 local one_m, one_e = fx.from_int(1)
 local two_m, two_e = fx.from_int(2)
+local three_m, three_e = fx.from_int(3)
 local half_m, half_e = fx.parse("0.5")
 local rate_m, rate_e = fx.parse("2.5")
 -- Independently frozen Ziggurat vectors pin full mantissas, not CLI rounding.
@@ -100,6 +101,7 @@ for _, vector in ipairs({
 	{"log_normal", {0LL, 0, one_m, one_e}, 4629206882204335086LL, -1, 8},
 	{"beta", {two_m, two_e, two_m, two_e}, 6877416081729278562LL, -2, 24},
 	{"gamma", {half_m, half_e, rate_m, rate_e}, 4707126315324751407LL, -5, 16},
+	{"weibull", {two_m, two_e, three_m, three_e}, 6499983862804017580LL, 1, 4},
 }) do
 	local rng = drbg.new(seed)
 	local vm, ve = rng[vector[1]](rng, unpack(vector[2]))
@@ -121,6 +123,8 @@ for _, invalid_call in ipairs({
 	function() bounds:beta(one_m, one_e, one_m, 21) end,
 	function() bounds:gamma(one_m, -21, one_m, one_e) end,
 	function() bounds:gamma(one_m, one_e, 0LL, 0) end,
+	function() bounds:weibull(one_m, -4, one_m, one_e) end,
+	function() bounds:weibull(one_m, one_e, 0LL, 0) end,
 }) do
 	rejects(invalid_call)
 	assert(bounds:position() == 0)
@@ -129,7 +133,7 @@ local caller_state = a:state()
 local original_key, original_pos = caller_state.key, caller_state.position
 drbg.from_state(caller_state):bytes(1)
 assert(caller_state.key == original_key and caller_state.position == original_pos)
-for _, field in ipairs({"bytes", "u32", "u64", "range", "uniform", "uniform_number", "normal_int", "normal", "exponential", "poisson", "log_normal", "beta", "gamma"}) do
+for _, field in ipairs({"bytes", "u32", "u64", "range", "uniform", "uniform_number", "normal_int", "normal", "exponential", "poisson", "log_normal", "beta", "gamma", "weibull"}) do
 	assert(type(a[field]) == "function", field)
 end
 print("LuaJIT library unit contracts passed")

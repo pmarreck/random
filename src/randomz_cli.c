@@ -61,7 +61,8 @@ typedef enum distribution {
 	DIST_GEOMETRIC,
 	DIST_LOG_NORMAL,
 	DIST_BETA,
-	DIST_GAMMA
+	DIST_GAMMA,
+	DIST_WEIBULL
 } distribution;
 
 typedef enum chart_renderer {
@@ -120,6 +121,7 @@ typedef struct options {
 	bool mean_set;
 	bool stddev_set;
 	bool rate_set;
+	bool scale_set;
 	bool lambda_set;
 	bool probability_set;
 	bool alpha_set;
@@ -128,6 +130,7 @@ typedef struct options {
 	randomz_fixed mean;
 	randomz_fixed stddev;
 	randomz_fixed rate;
+	randomz_fixed scale;
 	randomz_fixed lambda;
 	randomz_fixed probability;
 	randomz_fixed alpha;
@@ -136,6 +139,7 @@ typedef struct options {
 	const char *mean_text;
 	const char *stddev_text;
 	const char *rate_text;
+	const char *scale_text;
 	const char *lambda_text;
 	const char *probability_text;
 	const char *alpha_text;
@@ -488,6 +492,7 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --log-normal    Log-normal distribution");
 	puts("      --beta[=B]      Beta distribution; optional B replaces default beta 2");
 	puts("      --gamma[=K]     Gamma distribution; default shape 2, rate 1");
+	puts("      --weibull[=K]   Weibull distribution; default shape 2, scale 1");
 	puts("");
 	puts("Stdin operations:");
 	puts("      --choose        Pick one random item from stdin");
@@ -516,6 +521,7 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --mean M        Set mean for normal/log-normal; Poisson lambda alias");
 	puts("      --stddev S      Set stddev for normal/log-normal");
 	puts("      --rate R        Set exponential or Gamma rate");
+	puts("      --scale S       Set Weibull scale");
 	puts("      --lambda L      Set Poisson lambda (clearer alias for --mean)");
 	puts("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100");
 	puts("      --alpha A       Set alpha for beta distribution");
@@ -573,6 +579,9 @@ static distribution help_distribution_from_args(int argc, char **argv)
 		} else if (strcmp(argv[i], "--gamma") == 0 ||
 			strncmp(argv[i], "--gamma=", 8) == 0) {
 			candidate = DIST_GAMMA;
+		} else if (strcmp(argv[i], "--weibull") == 0 ||
+			strncmp(argv[i], "--weibull=", 10) == 0) {
+			candidate = DIST_WEIBULL;
 		}
 		if (candidate == DIST_UNIFORM) continue;
 		if (selected != DIST_UNIFORM && selected != candidate) return DIST_UNIFORM;
@@ -867,7 +876,7 @@ static int apply_state(options *opts, const char *range_literal)
 		}
 	}
 	static const char *const args_allowed[] = {"op", "distribution", "range", "count",
-		"mean", "stddev", "rate", "lambda", "alpha", "beta", "shape", "precision", "binary",
+		"mean", "stddev", "rate", "scale", "lambda", "alpha", "beta", "shape", "precision", "binary",
 		"encoding", "delim", "p"};
 	for (size_t i = 0; i < args->member_count; ++i) {
 		if (!json_key_allowed(args->members[i].key, args_allowed,
@@ -897,6 +906,7 @@ static int apply_state(options *opts, const char *range_literal)
 			else if (strcmp(dist, "log-normal") == 0) opts->dist = DIST_LOG_NORMAL;
 			else if (strcmp(dist, "beta") == 0) opts->dist = DIST_BETA;
 			else if (strcmp(dist, "gamma") == 0) opts->dist = DIST_GAMMA;
+			else if (strcmp(dist, "weibull") == 0) opts->dist = DIST_WEIBULL;
 			else { print_error("state distribution is unsupported"); return 1; }
 			opts->dist_count = opts->dist == DIST_UNIFORM ? 0 : 1;
 		}
@@ -975,10 +985,14 @@ static int apply_state(options *opts, const char *range_literal)
 			&opts->rate_text, error, sizeof(error));
 		break;
 	case DIST_GAMMA:
+	case DIST_WEIBULL:
 		fixed_error = inherit_fixed_state(args, "shape", &opts->shape_set, &opts->shape,
 			&opts->shape_text, error, sizeof(error)) ||
-			inherit_fixed_state(args, "rate", &opts->rate_set, &opts->rate,
-				&opts->rate_text, error, sizeof(error));
+			(opts->dist == DIST_GAMMA
+				? inherit_fixed_state(args, "rate", &opts->rate_set, &opts->rate,
+					&opts->rate_text, error, sizeof(error))
+				: inherit_fixed_state(args, "scale", &opts->scale_set, &opts->scale,
+					&opts->scale_text, error, sizeof(error)));
 		break;
 	case DIST_POISSON:
 		fixed_error = inherit_fixed_state(args, "mean", &opts->mean_set, &opts->mean,
@@ -1001,6 +1015,7 @@ static int apply_state(options *opts, const char *range_literal)
 	}
 	if ((opts->stddev_set && opts->stddev.m <= 0) ||
 		(opts->rate_set && opts->rate.m <= 0) ||
+		(opts->scale_set && opts->scale.m <= 0) ||
 		(opts->lambda_set && opts->lambda.m <= 0) ||
 		(opts->alpha_set && opts->alpha.m <= 0) ||
 		(opts->beta_set && opts->beta.m <= 0) || (opts->shape_set && opts->shape.m <= 0)) {
@@ -1115,12 +1130,15 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		} else if (strcmp(arg, "--log-normal") == 0) {
 			select_distribution(opts, DIST_LOG_NORMAL);
 		} else if (strcmp(arg, "--beta") == 0 || attached_option_value(arg, "--beta") != NULL ||
-			strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL) {
-			bool is_gamma = strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL;
-			select_distribution(opts, is_gamma ? DIST_GAMMA : DIST_BETA);
-			value = attached_option_value(arg, is_gamma ? "--gamma" : "--beta");
+			strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL ||
+			strcmp(arg, "--weibull") == 0 || attached_option_value(arg, "--weibull") != NULL) {
+			bool is_beta = strncmp(arg, "--beta", 6) == 0;
+			bool is_gamma = strncmp(arg, "--gamma", 7) == 0;
+			const char *flag = is_beta ? "--beta" : (is_gamma ? "--gamma" : "--weibull");
+			select_distribution(opts, is_beta ? DIST_BETA : (is_gamma ? DIST_GAMMA : DIST_WEIBULL));
+			value = attached_option_value(arg, flag);
 			if (value != NULL && *value == '\0') {
-				print_error(is_gamma ? "--gamma value must be a number" : "--beta value must be a number");
+				print_errorf("%s value must be a number", flag);
 				return 1;
 			}
 			if (value == NULL && i + 1 < argc) {
@@ -1134,16 +1152,16 @@ static int parse_arguments(int argc, char **argv, options *opts)
 				if (numeric || (candidate[0] != '-' && !range)) value = argv[++i];
 			}
 			if (value != NULL) {
-				randomz_fixed *parameter = is_gamma ? &opts->shape : &opts->beta;
+				randomz_fixed *parameter = is_beta ? &opts->beta : &opts->shape;
 				if (parse_fixed_arg(value, parameter) != RANDOMZ_OK) {
-					print_error(is_gamma ? "--gamma value must be a number" : "--beta value must be a number");
+					print_errorf("%s value must be a number", flag);
 					return 1;
 				}
 				if (parameter->m <= 0) {
-					print_error(is_gamma ? "--gamma parameter must be positive" : "--beta parameter must be positive");
+					print_errorf("%s parameter must be positive", flag);
 					return 1;
 				}
-				if (is_gamma) {
+				if (!is_beta) {
 					opts->shape_set = true;
 					opts->shape_text = value;
 				} else {
@@ -1327,6 +1345,22 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			}
 			opts->rate_set = true;
 			opts->rate_text = value;
+		} else if (strcmp(arg, "--scale") == 0 ||
+			attached_option_value(arg, "--scale") != NULL) {
+			value = attached_option_value(arg, "--scale");
+			if (value == NULL && require_next(argc, argv, &i,
+				"--scale requires a number", &value)) return 1;
+			if (*value == '\0') { print_error("--scale requires a number"); return 1; }
+			if (parse_fixed_arg(value, &opts->scale) != RANDOMZ_OK) {
+				print_error("--scale value must be a number");
+				return 1;
+			}
+			if (opts->scale.m <= 0) {
+				print_error("--scale must be positive");
+				return 1;
+			}
+			opts->scale_set = true;
+			opts->scale_text = value;
 		} else if (strcmp(arg, "--lambda") == 0 ||
 			attached_option_value(arg, "--lambda") != NULL) {
 			value = attached_option_value(arg, "--lambda");
@@ -1508,6 +1542,16 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		((opts->shape_set && (opts->shape.e < -20 || opts->shape.e > 20)) ||
 		 (opts->rate_set && (opts->rate.e < -20 || opts->rate.e > 20)))) {
 		print_error("Gamma shape and rate must be in [2^-20, 2^21)");
+		return 1;
+	}
+	if (opts->scale_set && opts->dist != DIST_WEIBULL) {
+		print_error("--scale requires --weibull");
+		return 1;
+	}
+	if (opts->dist == DIST_WEIBULL &&
+		((opts->shape_set && (opts->shape.e < -3 || opts->shape.e > 20)) ||
+		 (opts->scale_set && (opts->scale.e < -20 || opts->scale.e > 20)))) {
+		print_error("Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)");
 		return 1;
 	}
 	if (opts->lambda_set && opts->dist != DIST_POISSON) {
@@ -1737,6 +1781,11 @@ static int generate_value(const options *opts, rng_source *source,
 		return randomz_gamma(source->fill, source->context,
 			opts->shape_set ? opts->shape : fixed_integer(2),
 			opts->rate_set ? opts->rate : fixed_integer(1), &value->fixed);
+	case DIST_WEIBULL:
+		value->is_fixed = true;
+		return randomz_weibull(source->fill, source->context,
+			opts->shape_set ? opts->shape : fixed_integer(2),
+			opts->scale_set ? opts->scale : fixed_integer(1), &value->fixed);
 	case DIST_NORMAL:
 		if (opts->mean_set || opts->stddev_set) {
 			randomz_fixed output;
@@ -2322,6 +2371,7 @@ static const char *distribution_name(distribution dist)
 	case DIST_LOG_NORMAL: return "log-normal";
 	case DIST_BETA: return "beta";
 	case DIST_GAMMA: return "gamma";
+	case DIST_WEIBULL: return "weibull";
 	case DIST_UNIFORM:
 	default: return "uniform";
 	}
@@ -2376,9 +2426,12 @@ static int write_metadata(const options *opts, const randomz_drbg *drbg,
 			} else if (opts->dist == DIST_GAMMA) {
 				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "2") ||
 					write_arg_string(stream, &first, "rate", opts->rate_text != NULL ? opts->rate_text : "1")) return 1;
+			} else if (opts->dist == DIST_WEIBULL) {
+				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "2") ||
+					write_arg_string(stream, &first, "scale", opts->scale_text != NULL ? opts->scale_text : "1")) return 1;
 			}
 			if (!opts->binary_output && (opts->dist == DIST_EXPONENTIAL || opts->dist == DIST_LOG_NORMAL ||
-				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA)) {
+				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA || opts->dist == DIST_WEIBULL)) {
 				snprintf(number, sizeof(number), "%zu", opts->precision);
 				if (write_arg_string(stream, &first, "precision", number)) return 1;
 			}
@@ -2423,6 +2476,7 @@ static randomz_distribution public_distribution(distribution dist)
 	case DIST_LOG_NORMAL: return RANDOMZ_DISTRIBUTION_LOG_NORMAL;
 	case DIST_BETA: return RANDOMZ_DISTRIBUTION_BETA;
 	case DIST_GAMMA: return RANDOMZ_DISTRIBUTION_GAMMA;
+	case DIST_WEIBULL: return RANDOMZ_DISTRIBUTION_WEIBULL;
 	case DIST_UNIFORM:
 	default: return 0;
 	}
@@ -2473,6 +2527,11 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		first = opts->shape_set ? opts->shape : two;
 		second = opts->rate_set ? opts->rate : one;
 		break;
+	case DIST_WEIBULL:
+		title = "Weibull";
+		first = opts->shape_set ? opts->shape : two;
+		second = opts->scale_set ? opts->scale : one;
+		break;
 	case DIST_UNIFORM:
 	default:
 		print_error("--view requires exactly one alternate distribution");
@@ -2496,6 +2555,9 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 	} else if (opts->dist == DIST_GAMMA) {
 		printf("Parameters: shape=%s, rate=%s.\n", opts->shape_text != NULL ? opts->shape_text : "2",
 			opts->rate_text != NULL ? opts->rate_text : "1");
+	} else if (opts->dist == DIST_WEIBULL) {
+		printf("Parameters: shape=%s, scale=%s.\n", opts->shape_text != NULL ? opts->shape_text : "2",
+			opts->scale_text != NULL ? opts->scale_text : "1");
 	} else {
 		printf("Parameters: alpha=%s, beta=%s.\n",
 			opts->alpha_text != NULL ? opts->alpha_text : "2",

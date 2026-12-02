@@ -13,6 +13,7 @@ int randomroc_poisson(randomroc_fill_fn, void *, randomroc_fixed, int64_t *);
 int randomroc_log_normal(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
 int randomroc_beta(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
 int randomroc_gamma(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
+int randomroc_weibull(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
 int randomroc_range(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 int randomroc_normal_int(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 size_t randomroc_debug_live(void);
@@ -37,7 +38,7 @@ local out=ffi.new('randomroc_fixed[1]')
 local integer=ffi.new('int64_t[1]')
 local checks=0
 for _=1,50 do
-	for _,op in ipairs({'uniform','normal','exponential','poisson','log_normal','beta','gamma','range','normal_int'}) do
+	for _,op in ipairs({'uniform','normal','exponential','poisson','log_normal','beta','gamma','weibull','range','normal_int'}) do
 		local status,m,e
 		if op=='uniform' then status=ffi_callback(lib, 'randomroc_uniform', fill,nil,out); m,e=left:uniform()
 		elseif op=='normal' then status=ffi_callback(lib, 'randomroc_normal', fill,nil,first,second,out); m,e=left:normal(first.m,first.e,second.m,second.e)
@@ -46,6 +47,7 @@ for _=1,50 do
 		elseif op=='log_normal' then status=ffi_callback(lib, 'randomroc_log_normal', fill,nil,first,second,out); m,e=left:log_normal(first.m,first.e,second.m,second.e)
 		elseif op=='beta' then status=ffi_callback(lib, 'randomroc_beta', fill,nil,alpha,beta,out); m,e=left:beta(alpha.m,alpha.e,beta.m,beta.e)
 		elseif op=='gamma' then status=ffi_callback(lib, 'randomroc_gamma', fill,nil,alpha,beta,out); m,e=left:gamma(alpha.m,alpha.e,beta.m,beta.e)
+		elseif op=='weibull' then status=ffi_callback(lib, 'randomroc_weibull', fill,nil,first,second,out); m,e=left:weibull(first.m,first.e,second.m,second.e)
 		elseif op=='range' then status=ffi_callback(lib, 'randomroc_range', fill,nil,-100,100,integer); m=left:range(-100,100)
 		else status=ffi_callback(lib, 'randomroc_normal_int', fill,nil,-100,100,integer); m=left:normal_int(-100,100) end
 		assert(status==0,op..' status '..status)

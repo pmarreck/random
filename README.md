@@ -126,7 +126,7 @@ still ships a `jit.off` mitigation, gated at load time on the running
 `jit.version` against the commit that carries the fix — most systems will be
 on a pre-fix LuaJIT build for a long time yet. That mitigation is not free:
 measured ~5.7x slower on the soft-float distributions (`--normalized`,
-`--exponential`, `--poisson`, `--log-normal`, `--beta`, `--gamma`) while it's active, and
+`--exponential`, `--poisson`, `--log-normal`, `--beta`, `--gamma`, `--weibull`) while it's active, and
 nothing on the integer-only paths. Once your LuaJIT is built from the fix
 commit or later, the mitigation switches itself off automatically.
 
@@ -161,6 +161,7 @@ random --poisson --lambda 5         # --mean 5 remains an exact alias
 drandomz --seed 42 --geometric --probability 1e-20 -c 2 # exact wide gaps
 random --beta=3 --alpha=1 --view    # chart Beta(alpha=1, beta=3)
 random --gamma=0.5 --rate=2.5 --view # chart Gamma(shape=0.5, rate=2.5)
+random --weibull=1.5 --scale=3 --view # chart Weibull(shape=1.5, scale=3)
 random --exponential --precision 6  # truncate fractional output to 6 places
 random -d --seed 42 -c 5            # 5 reproducible numbers
 state=$(random -d --seed 42 d20 2>&1 >/dev/null)
@@ -305,6 +306,11 @@ Its mean is `K/R`, its variance is `K/R²`, and both parsed fixed-point
 parameters must be in `[2^-20, 2^21)`. Shape 1 has the exponential law but
 does not produce the same seeded sequence as `--exponential`. Gamma reuses
 beta's existing unit-rate draw and divides once by the requested rate.
+For lifetime and latency models, Weibull uses shape `K` and scale `S`:
+`--weibull K --scale S` (defaults 2 and 1). Shape is in `[2^-3, 2^21)`
+and scale in `[2^-20, 2^21)` after fixed-point parsing. Each draw reads one
+four-byte word and evaluates `S * (-ln(U))^(1/K)`. Shape 1 and scale 1
+exactly match the existing rate-1 exponential stream, including its cursor.
 Geometric accepts `--probability P` (default `0.5`), including scientific and
 exact binary-power syntax such as `1e-20` and `2^-100`.
 Parameter options accept both `--name value` and `--name=value`. Distribution-qualified

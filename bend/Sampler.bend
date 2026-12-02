@@ -171,6 +171,22 @@ def gamma_with_rate(+shape: Fixed.Fixed, +rate: Fixed.Fixed) -> Draw.Program(Fix
 				arithmetic(Fixed.div(value, rate))
 		)))
 
+def weibull_power(+shape: Fixed.Fixed, +interval: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	Fixed.branch(Draw.Program(Fixed.Fixed), Fixed.less(shape, Fixed.one()) || Fixed.less(Fixed.one(), shape), u => (
+		do Draw.Program<Fixed.Fixed>:
+			inverse : Fixed.Fixed <- arithmetic(Fixed.div(Fixed.one(), shape))
+			arithmetic(Fixed.pow(interval, inverse))
+	), u => Draw.pure(Fixed.Fixed, interval))
+
+def weibull(+shape: Fixed.Fixed, +scale: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	guard(Fixed.Fixed, parameter(shape, 4294967293, 20, True{}), u =>
+		guard(Fixed.Fixed, parameter(scale, 4294967276, 20, True{}), u => (
+			do Draw.Program<Fixed.Fixed>:
+				interval : Fixed.Fixed <- exponential(Fixed.one())
+				unit : Fixed.Fixed <- weibull_power(shape, interval)
+				arithmetic(Fixed.mul(unit, scale))
+		)))
+
 def beta(+alpha: Fixed.Fixed, +shape: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	guard(Fixed.Fixed, parameter(alpha, 4294967276, 20, True{}), u =>
 		guard(Fixed.Fixed, parameter(shape, 4294967276, 20, True{}), u => (

@@ -110,7 +110,7 @@ if [ -z "${RANDOMZ_SKIP_CHART_SOURCE_CONTROLS:-}" ]; then
 	fi
 	if command -v sixel2png >/dev/null 2>&1 && command -v magick >/dev/null 2>&1; then
 	echo "Checking Sixel charts through the independent libsixel decoder..."
-	for chart_name in normal exponential poisson log_normal beta gamma; do
+	for chart_name in normal exponential poisson log_normal beta gamma weibull; do
 		png="$tmp/$chart_name.png"
 		decoded="$tmp/$chart_name-sixel.png"
 		if ! env CHART_LIB="$root/lib" CHART_NAME="$chart_name" luajit -e \
@@ -212,7 +212,7 @@ compare_help() {
 	fi
 }
 
-for help_dist in --normalized --exponential --poisson --log-normal --beta --gamma --geometric; do
+for help_dist in --normalized --exponential --poisson --log-normal --beta --gamma --weibull --geometric; do
 	compare_help "UTF-8 $help_dist" utf8 utf8 "" "$help_dist" --help
 done
 compare_help "direct Kitty PNG" kitty kitty "" --help --normalized
@@ -371,6 +371,12 @@ compare_failure "nonpositive Gamma shape" --gamma=0
 compare_failure "negative Gamma rate" --gamma --rate=-1
 compare_failure "too small Gamma shape" --gamma=0.00000001
 compare_failure "too large Gamma rate" --gamma --rate=3000000
+compare_failure "range on Weibull" --weibull 5 d20
+compare_failure "nonpositive Weibull shape" --weibull=-1
+compare_failure "nonpositive Weibull scale" --weibull --scale=0
+compare_failure "too small Weibull shape" --weibull=0.1
+compare_failure "too large Weibull scale" --weibull --scale=3000000
+compare_failure "scale on another distribution" --gamma --scale=2
 compare_failure "removed beta-param spelling" --beta-param 3
 compare_failure "unknown long option" --heop
 compare_failure "negative fractional precision" --exponential --precision -1
@@ -404,6 +410,9 @@ for seed in 0 1 42 "$max_seed"; do
 	compare_args "Gamma shape one, seed=$seed" -d --seed "$seed" --gamma 1 --rate=4 -c 32
 	compare_args "Gamma large draws, seed=$seed" -d --seed "$seed" --gamma=4 --rate=0.25 --truncate 8 -c 32
 	compare_args "Gamma binary, seed=$seed" -d --seed "$seed" --gamma=4 --rate=0.25 -b --hex -c 32
+	compare_args "Weibull shape below one, seed=$seed" -d --seed "$seed" --weibull=0.5 --scale=2.5 -c 32
+	compare_args "Weibull shape one, seed=$seed" -d --seed "$seed" --weibull=1 -c 32
+	compare_args "Weibull binary at minimum shape, seed=$seed" -d --seed "$seed" --weibull=0.125 --scale=3 -b --hex -c 64
 	compare_args "ranged binary, seed=$seed" -d --seed "$seed" -b --hex -c 65 64-192
 	compare_args "normal binary, seed=$seed" -d --seed "$seed" -b --hex -n -c 65 0...256
 	compare_args "exponential binary, seed=$seed" -d --seed "$seed" -b --hex --exponential -c 65

@@ -16,6 +16,7 @@ inductive Kind
   | logNormal
   | beta
   | gamma
+  | weibull
 deriving BEq, Repr
 
 structure Samples where
@@ -214,6 +215,29 @@ private def gamma (shape rate : Value) (count : Nat) : Option Samples := do
     pure (height value)
   pure { heights := heights.toArray, xMin := div minimum rate, xMax := div maximum rate }
 
+private def weibull (shape scale : Value) (count : Nat) : Option Samples := do
+  if shape.m ≤ 0 ∨ scale.m ≤ 0 ∨ !exponentIn shape (-3) 20 ∨
+      !exponentIn scale (-20) 20 then none else pure ()
+  let one := fromInt 1
+  let (minimum, maximum) := if compare shape one < 0 then (Value.zero, fromInt 4)
+    else
+      let spread := div (fromInt 6) shape
+      let start := sub one spread
+      (if start.m < 0 then Value.zero else start, add one spread)
+  let span := sub maximum minimum
+  let power := sub shape one
+  let denominator := fromInt (Int.ofNat (count * 2))
+  let scores ← (List.range count).mapM fun i => do
+    let fraction := div (fromInt (Int.ofNat (2 * i + 1))) denominator
+    let log ← ln? (add minimum (mul span fraction))
+    let falloff ← exp? (mul shape log)
+    pure (sub (mul power log) falloff)
+  let peak ← maximum? scores
+  let heights ← scores.mapM fun score => do
+    let value ← relative score peak
+    pure (height value)
+  pure { heights := heights.toArray, xMin := mul minimum scale, xMax := mul maximum scale }
+
 def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples := do
   if count < 2 ∨ maxSamples < count then none else pure ()
   match kind with
@@ -227,5 +251,6 @@ def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples :
   | .logNormal => logNormal first second count
   | .beta => beta first second count
   | .gamma => gamma first second count
+  | .weibull => weibull first second count
 
 end Randoml.Curve

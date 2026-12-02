@@ -383,6 +383,31 @@ local function evaluate_gamma(values, shape, rate, quiet)
   return failures == before
 end
 
+local function evaluate_weibull(values, shape, scale, quiet)
+  local before, n = failures, #values
+  if n == 0 then return false end
+  local mean, variance, _, _, support = moments(values, function(v)
+    return v, v >= 0 and v < math.huge
+  end)
+  check(support, "Weibull support", "non-finite or negative output", quiet)
+  -- Check the CDF F(x)=1-exp(-(x/scale)^shape) at fixed cumulative-hazard
+  -- levels. This uses host floating point, not the fixed-point sampler.
+  local max_z = 0
+  for _, t in ipairs({0.0625, 0.125, 0.25, 0.5, 1, 2, 4, 6}) do
+    local x, p, observed = scale * t^(1/shape), 1 - math.exp(-t), 0
+    for _, value in ipairs(values) do
+      if value <= x then observed = observed + 1 end
+    end
+    max_z = math.max(max_z, math.abs(observed - n*p) / math.sqrt(n*p*(1-p)))
+  end
+  check(max_z <= 6, "Weibull analytic CDF", string.format("max |z|=%.3f", max_z), quiet)
+  if not quiet then
+    print(string.format("  Weibull(%g,%g)  n=%d  mean=%.5f  var=%.5f  max CDF |z|=%.3f  %s",
+      shape, scale, n, mean, variance, max_z, failures == before and "PASS" or "FAIL"))
+  end
+  return failures == before
+end
+
 -- This oracle uses the ideal PMF/survival law, not the block sampler's math.
 local function evaluate_geometric(values, p, quiet)
   local mean, variance = moments(values)
@@ -481,6 +506,11 @@ for index, pair in ipairs({{2, 0.75}, {0.5, 2.5}}) do
   evaluate_gamma(read_numbers(string.format(
     "--seed %d --gamma=%g --rate=%g --count %d", 81010 + index, shape, rate, sample_count)), shape, rate, false)
 end
+for index, pair in ipairs({{2, 3}, {0.5, 1.25}}) do
+  local shape, scale = pair[1], pair[2]
+  evaluate_weibull(read_numbers(string.format(
+    "--seed %d --weibull=%g --scale=%g --count %d", 81012 + index, shape, scale, sample_count)), shape, scale, false)
+end
 for index, p in ipairs({0.25,0.5}) do
   evaluate_geometric(read_numbers(string.format(
     "--seed %d --geometric --probability %s --count %d", 81007+index,p,sample_count)), p, false)
@@ -502,7 +532,7 @@ expect_rejected(evaluate_raw("all-zero control", zero_state, true))
 failures = before
 local constant_uniform, constant_normal, constant_exp, constant_poisson = {}, {}, {}, {}
 local constant_lognormal, constant_beta = {}, {}
-local constant_geometric, constant_gamma = {}, {}
+local constant_geometric, constant_gamma, constant_weibull = {}, {}, {}
 for i = 1, 5000 do
   constant_uniform[i] = 0
   constant_normal[i] = 5
@@ -512,6 +542,7 @@ for i = 1, 5000 do
   constant_beta[i] = 2 / 7
   constant_geometric[i] = 3
   constant_gamma[i] = 2 / 0.75
+  constant_weibull[i] = 3 * math.sqrt(math.pi) / 2
 end
 before = failures; expect_rejected(evaluate_uniform(constant_uniform, true)); failures = before
 before = failures; expect_rejected(evaluate_rounded_normal(constant_normal, true)); failures = before
@@ -522,11 +553,12 @@ before = failures; expect_rejected(evaluate_normal("constant log-normal logs", c
 before = failures; expect_rejected(evaluate_beta(constant_beta, 2, 5, "constant beta", true)); failures = before
 before = failures; expect_rejected(evaluate_geometric(constant_geometric, 0.25, true)); failures = before
 before = failures; expect_rejected(evaluate_gamma(constant_gamma, 2, 0.75, true)); failures = before
-checks = control_checks_before + 9
+before = failures; expect_rejected(evaluate_weibull(constant_weibull, 2, 3, true)); failures = before
+checks = control_checks_before + 10
 failures = controls_before
 check(control_failures == 0, "known-bad sensitivity controls",
-  string.format("%d/9 bad generators escaped", control_failures))
-print(string.format("  %-18s all-zero raw + eight constant-shaped distributions rejected  %s",
+  string.format("%d/10 bad generators escaped", control_failures))
+print(string.format("  %-18s all-zero raw + nine constant-shaped distributions rejected  %s",
   "sensitivity", control_failures == 0 and "PASS" or "FAIL"))
 
 if failures > 0 then

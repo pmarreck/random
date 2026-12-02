@@ -12,7 +12,7 @@ use std::process::{self, Command};
 use randomr::entropy::{PathEntropy, SystemEntropy};
 use randomr::{
 	ByteSource, Drbg, Error, Fixed, Geometric, MAX_EXACT_INTEGER, UnsignedCount, beta, exponential,
-	gamma, log_normal, normal, normal_int, poisson, range,
+	gamma, log_normal, normal, normal_int, poisson, range, weibull,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -336,6 +336,7 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 			Mode::LogNormal => "log-normal",
 			Mode::Beta => "beta",
 			Mode::Gamma => "gamma",
+			Mode::Weibull => "weibull",
 		},
 	);
 	let range_scaled = matches!(options.mode, Mode::Uniform | Mode::Normal)
@@ -413,11 +414,23 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 				options.rate.as_ref().map_or("1", |value| &value.1),
 			);
 		}
+		Mode::Weibull => {
+			push_string(
+				&mut fields,
+				"shape",
+				options.shape.as_ref().map_or("2", |v| &v.1),
+			);
+			push_string(
+				&mut fields,
+				"scale",
+				options.scale.as_ref().map_or("1", |v| &v.1),
+			);
+		}
 	}
 	if !options.binary
 		&& matches!(
 			options.mode,
-			Mode::Exponential | Mode::LogNormal | Mode::Beta | Mode::Gamma
+			Mode::Exponential | Mode::LogNormal | Mode::Beta | Mode::Gamma | Mode::Weibull
 		) {
 		push_string(&mut fields, "precision", &options.precision.to_string());
 	}
@@ -558,6 +571,14 @@ fn generate(
 				source,
 				options.shape.as_ref().map_or(two, |value| value.0),
 				options.rate.as_ref().map_or(one, |value| value.0),
+			)
+			.map_err(core_error)?,
+		),
+		Mode::Weibull => Value::Fixed(
+			weibull(
+				source,
+				options.shape.as_ref().map_or(two, |value| value.0),
+				options.scale.as_ref().map_or(one, |value| value.0),
 			)
 			.map_err(core_error)?,
 		),
@@ -1119,6 +1140,8 @@ fn selected_help_mode(args: &[String], program: &str) -> Mode {
 			_ if argument.starts_with("--beta=") => Some(Mode::Beta),
 			"--gamma" => Some(Mode::Gamma),
 			_ if argument.starts_with("--gamma=") => Some(Mode::Gamma),
+			"--weibull" => Some(Mode::Weibull),
+			_ if argument.starts_with("--weibull=") => Some(Mode::Weibull),
 			_ => None,
 		};
 		if let Some(candidate) = candidate {
@@ -1164,6 +1187,7 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"      --log-normal    Log-normal distribution\n",
 			"      --beta[=B]      Beta distribution; optional B replaces default beta 2\n",
 			"      --gamma[=K]     Gamma distribution; default shape 2, rate 1\n",
+			"      --weibull[=K]   Weibull distribution; default shape 2, scale 1\n",
 			"\n",
 			"Stdin operations:\n",
 			"      --choose        Pick one random item from stdin\n",
@@ -1192,6 +1216,7 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"      --mean M        Set mean for normal/log-normal; Poisson lambda alias\n",
 			"      --stddev S      Set stddev for normal/log-normal\n",
 			"      --rate R        Set exponential or Gamma rate\n",
+			"      --scale S       Set Weibull scale\n",
 			"      --lambda L      Set Poisson lambda (clearer alias for --mean)\n",
 			"      --probability P Set geometric success probability; accepts 1e-20 or 2^-100\n",
 			"      --alpha A       Set alpha for beta distribution\n",
@@ -1246,6 +1271,7 @@ fn print_help_chart(args: &[String], mode: Mode) -> Result<(), String> {
 		Mode::LogNormal => "log_normal",
 		Mode::Beta => "beta",
 		Mode::Gamma => "gamma",
+		Mode::Weibull => "weibull",
 		Mode::Uniform => unreachable!(),
 	};
 	let embedded = chart::embedded(key).ok_or_else(|| "embedded chart is absent".to_owned())?;
@@ -1354,6 +1380,16 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 				options.rate.as_ref().map_or("1", |value| value.1.as_str())
 			),
 		),
+		Mode::Weibull => (
+			"Weibull",
+			options.shape.as_ref().map_or(two, |value| value.0),
+			options.scale.as_ref().map_or(one, |value| value.0),
+			format!(
+				"Parameters: shape={}, scale={}.",
+				options.shape.as_ref().map_or("2", |value| value.1.as_str()),
+				options.scale.as_ref().map_or("1", |value| value.1.as_str())
+			),
+		),
 	};
 	let renderer = Renderer::select(args)?;
 	let stdout = io::stdout();
@@ -1378,6 +1414,7 @@ fn distribution(mode: Mode) -> randomr::Distribution {
 		Mode::LogNormal => randomr::Distribution::LogNormal,
 		Mode::Beta => randomr::Distribution::Beta,
 		Mode::Gamma => randomr::Distribution::Gamma,
+		Mode::Weibull => randomr::Distribution::Weibull,
 		Mode::Uniform => unreachable!(),
 	}
 }

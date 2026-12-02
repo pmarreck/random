@@ -20,6 +20,7 @@ pub enum Mode {
 	LogNormal,
 	Beta,
 	Gamma,
+	Weibull,
 }
 
 #[derive(Debug)]
@@ -54,6 +55,7 @@ pub struct Options {
 	pub mean: Option<(Fixed, String)>,
 	pub stddev: Option<(Fixed, String)>,
 	pub rate: Option<(Fixed, String)>,
+	pub scale: Option<(Fixed, String)>,
 	pub lambda: Option<(Fixed, String)>,
 	pub probability: Option<(Fixed, String)>,
 	pub alpha: Option<(Fixed, String)>,
@@ -95,6 +97,7 @@ impl Options {
 			mean: None,
 			stddev: None,
 			rate: None,
+			scale: None,
 			lambda: None,
 			probability: None,
 			alpha: None,
@@ -249,16 +252,13 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 				}
 				options.deterministic = true;
 			}
-			"--mean" | "--stddev" | "--rate" | "--lambda" | "--alpha" | "--probability" => {
+			"--mean" | "--stddev" | "--rate" | "--scale" | "--lambda" | "--alpha"
+			| "--probability" => {
 				let value = next(args, &mut index, &format!("{argument} requires a number"))?;
 				set_fixed(&mut options, argument, value)?;
 			}
-			"--beta" | "--gamma" => {
-				options.select(if argument == "--gamma" {
-					Mode::Gamma
-				} else {
-					Mode::Beta
-				});
+			"--beta" | "--gamma" | "--weibull" => {
+				options.select(shape_mode(argument));
 				if let Some(candidate) = args.get(index + 1) {
 					let numeric = parse_fixed(candidate).is_some();
 					let range = parse_range(candidate).is_some();
@@ -268,13 +268,12 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 					}
 				}
 			}
-			_ if argument.starts_with("--beta=") || argument.starts_with("--gamma=") => {
+			_ if argument.starts_with("--beta=")
+				|| argument.starts_with("--gamma=")
+				|| argument.starts_with("--weibull=") =>
+			{
 				let (flag, value) = argument.split_once('=').unwrap();
-				options.select(if flag == "--gamma" {
-					Mode::Gamma
-				} else {
-					Mode::Beta
-				});
+				options.select(shape_mode(flag));
 				set_shape(&mut options, flag, value)?;
 			}
 			_ if argument.starts_with("--random-source=") => {
@@ -446,6 +445,21 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 		}) {
 		return Err("Gamma shape and rate must be in [2^-20, 2^21)".to_owned());
 	}
+	if options.scale.is_some() && options.mode != Mode::Weibull {
+		return Err("--scale requires --weibull".to_owned());
+	}
+	if options.mode == Mode::Weibull
+		&& (options
+			.shape
+			.as_ref()
+			.is_some_and(|(v, _)| !(-3..=20).contains(&v.e()))
+			|| options
+				.scale
+				.as_ref()
+				.is_some_and(|(v, _)| !(-20..=20).contains(&v.e())))
+	{
+		return Err("Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)".to_owned());
+	}
 	if options.lambda.is_some() && options.mode != Mode::Poisson {
 		return Err("--lambda requires --poisson".to_owned());
 	}
@@ -579,6 +593,7 @@ fn attached_name(argument: &str) -> Option<(&str, &str)> {
 		"--mean",
 		"--stddev",
 		"--rate",
+		"--scale",
 		"--lambda",
 		"--alpha",
 		"--probability",
@@ -611,6 +626,8 @@ fn set_fixed(options: &mut Options, name: &str, text: &str) -> Result<(), String
 		"--stddev" => options.stddev = Some((value, text.to_owned())),
 		"--rate" if value.m() <= 0 => return Err("--rate must be positive".to_owned()),
 		"--rate" => options.rate = Some((value, text.to_owned())),
+		"--scale" if value.m() <= 0 => return Err("--scale must be positive".to_owned()),
+		"--scale" => options.scale = Some((value, text.to_owned())),
 		"--lambda" if value.m() <= 0 => return Err("--lambda must be positive".to_owned()),
 		"--lambda" => options.lambda = Some((value, text.to_owned())),
 		"--alpha" if value.m() <= 0 => return Err("--alpha must be positive".to_owned()),
@@ -620,15 +637,24 @@ fn set_fixed(options: &mut Options, name: &str, text: &str) -> Result<(), String
 	Ok(())
 }
 
+fn shape_mode(flag: &str) -> Mode {
+	match flag {
+		"--beta" => Mode::Beta,
+		"--gamma" => Mode::Gamma,
+		"--weibull" => Mode::Weibull,
+		_ => unreachable!(),
+	}
+}
+
 fn set_shape(options: &mut Options, flag: &str, text: &str) -> Result<(), String> {
 	let value = parse_fixed(text).ok_or_else(|| format!("{flag} value must be a number"))?;
 	if value.m() <= 0 {
 		return Err(format!("{flag} parameter must be positive"));
 	}
-	let target = if flag == "--gamma" {
-		&mut options.shape
-	} else {
+	let target = if flag == "--beta" {
 		&mut options.beta
+	} else {
+		&mut options.shape
 	};
 	*target = Some((value, text.to_owned()));
 	Ok(())

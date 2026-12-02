@@ -95,6 +95,19 @@ local function exponential_random(rate_m, rate_e, uniform_func)
 	return fx.div(nm, ne, rate_m, rate_e)
 end
 
+-- Shape k and scale s: s * (-ln(U))^(1/k). Use the same one-word uniform
+-- and zero substitution as exponential; do not redraw for any input word.
+local function weibull_random(km, ke, sm, se, uniform_func)
+	assert(km > 0 and sm > 0 and ke >= -3 and ke <= 20 and se >= -20 and se <= 20,
+		"weibull parameters are outside the supported domain")
+	local m, e = exponential_random(ONE_M, ONE_E, uniform_func)
+	if km ~= ONE_M or ke ~= ONE_E then
+		local inverse_m, inverse_e = fx.div(ONE_M, ONE_E, km, ke)
+		m, e = fx.pow(m, e, inverse_m, inverse_e)
+	end
+	return fx.mul(m, e, sm, se)
+end
+
 -- Poisson by SUM OF EXPONENTIALS rather than the old product form. The
 -- product form (multiply uniforms until p <= e^-lambda) underflows any
 -- fixed-width fraction: at lambda=20 the threshold is already 2e-9, well
@@ -197,6 +210,7 @@ return {
 	normal_int = normal_random_int,
 	normal = normal_random_float,
 	exponential = exponential_random,
+	weibull = weibull_random,
 	poisson = poisson_random,
 	log_normal = lognormal_random,
 	gamma = gamma_random,

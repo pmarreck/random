@@ -15,6 +15,7 @@ inductive Mode
   | logNormal
   | beta
   | gamma
+  | weibull
 deriving BEq, Repr
 
 inductive Operation
@@ -75,6 +76,7 @@ structure Options where
   mean : Option NamedFixed := none
   stddev : Option NamedFixed := none
   rate : Option NamedFixed := none
+  scale : Option NamedFixed := none
   lambda : Option NamedFixed := none
   probability : Option NamedFixed := none
   alpha : Option NamedFixed := none
@@ -238,6 +240,9 @@ def setFixed (options : Options) (name text : String) : Except String Options :=
   | "--rate" =>
       if value.m ≤ 0 then throw "--rate must be positive"
       pure { options with rate := some named }
+  | "--scale" =>
+      if value.m ≤ 0 then throw "--scale must be positive"
+      pure { options with scale := some named }
   | "--lambda" =>
       if value.m ≤ 0 then throw "--lambda must be positive"
       pure { options with lambda := some named }
@@ -249,8 +254,8 @@ def setFixed (options : Options) (name text : String) : Except String Options :=
 def setShape (options : Options) (flag text : String) : Except String Options := do
   let value ← optionToExcept s!"{flag} value must be a number" (Decimal.parse text)
   if value.m ≤ 0 then throw s!"{flag} parameter must be positive"
-  if flag == "--gamma" then pure { options with shape := some { value, text } }
-  else pure { options with beta := some { value, text } }
+  if flag == "--beta" then pure { options with beta := some { value, text } }
+  else pure { options with shape := some { value, text } }
 
 def setPrecision (options : Options) (name text : String) : Except String Options := do
   let value ← optionToExcept s!"{name} must be a whole number from 0 to 18"
@@ -306,6 +311,13 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
     for parameter in [options.shape, options.rate] do
       if parameter.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
         throw "Gamma shape and rate must be in [2^-20, 2^21)"
+  if options.scale.isSome ∧ options.mode != .weibull ∧
+      (options.state.isNone ∨ stateApplied) then
+    throw "--scale requires --weibull"
+  if options.mode == .weibull then
+    if options.shape.any (fun named => named.value.e < -3 ∨ named.value.e > 20) ∨
+        options.scale.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
+      throw "Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)"
   if options.lambda.isSome ∧ options.mode != .poisson then
     throw "--lambda requires --poisson"
   if options.probability.isSome ∧ options.mode != .geometric ∧
@@ -434,13 +446,14 @@ def parse (arguments : Array ByteArray) : Except String Options := do
               request := .inline candidate
               nextIndex := cursor + 2
         options := { options with state := some request, deterministic := true, generationSeen := true }
-    | "--mean" | "--stddev" | "--rate" | "--lambda" | "--alpha" | "--probability" =>
+    | "--mean" | "--stddev" | "--rate" | "--scale" | "--lambda" | "--alpha" | "--probability" =>
         if arguments.size ≤ cursor + 1 then throw s!"{argument} requires a number"
         let value ← requireText arguments[cursor + 1]!
         options ← setFixed options argument value
         nextIndex := cursor + 2
-    | "--beta" | "--gamma" =>
-        options := selectMode options (if argument == "--gamma" then .gamma else .beta)
+    | "--beta" | "--gamma" | "--weibull" =>
+        options := selectMode options
+          (if argument == "--gamma" then .gamma else if argument == "--weibull" then .weibull else .beta)
         if cursor + 1 < arguments.size then
           if let some candidate := text? arguments[cursor + 1]! then
             if (Decimal.parse candidate).isSome ∨
@@ -454,6 +467,9 @@ def parse (arguments : Array ByteArray) : Except String Options := do
         else if let some value := attached argument "--gamma" then
           options := selectMode options .gamma
           options ← setShape options "--gamma" value
+        else if let some value := attached argument "--weibull" then
+          options := selectMode options .weibull
+          options ← setShape options "--weibull" value
         else if let some value := attached argument "--count" then
           let parsed ← optionToExcept
             "--count must be a nonnegative whole number no larger than 2^53"
@@ -479,7 +495,7 @@ def parse (arguments : Array ByteArray) : Except String Options := do
           options := { options with state := some (if value = "-" then .stdin else .inline value), deterministic := true, generationSeen := true }
         else
           let mut matched := false
-          for name in ["--mean", "--stddev", "--rate", "--lambda", "--alpha", "--probability"] do
+          for name in ["--mean", "--stddev", "--rate", "--scale", "--lambda", "--alpha", "--probability"] do
             if let some value := attached argument name then
               options ← setFixed options name value
               matched := true

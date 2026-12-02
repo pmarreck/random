@@ -69,10 +69,10 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 			"op" | "distribution"
 				| "range" | "count"
 				| "mean" | "stddev"
-				| "rate" | "lambda"
-				| "p" | "alpha"
-				| "beta" | "shape"
-				| "precision"
+				| "rate" | "scale"
+				| "lambda" | "p"
+				| "alpha" | "beta"
+				| "shape" | "precision"
 				| "binary" | "encoding"
 				| "delim"
 		) {
@@ -101,6 +101,7 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				"log-normal" => Mode::LogNormal,
 				"beta" => Mode::Beta,
 				"gamma" => Mode::Gamma,
+				"weibull" => Mode::Weibull,
 				_ => return Err("state distribution is unsupported".to_owned()),
 			};
 			options.mode_count = usize::from(options.mode != Mode::Uniform);
@@ -193,12 +194,17 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				inherit_fixed(&mut options.shape, &mut args, "shape")?;
 				inherit_fixed(&mut options.rate, &mut args, "rate")?;
 			}
+			Mode::Weibull => {
+				inherit_fixed(&mut options.shape, &mut args, "shape")?;
+				inherit_fixed(&mut options.scale, &mut args, "scale")?;
+			}
 			Mode::Uniform => {}
 		}
 	}
 	for (key, value) in [
 		("stddev", options.stddev.as_ref()),
 		("rate", options.rate.as_ref()),
+		("scale", options.scale.as_ref()),
 		("lambda", options.lambda.as_ref()),
 		("alpha", options.alpha.as_ref()),
 		("beta", options.beta.as_ref()),

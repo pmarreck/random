@@ -64,6 +64,7 @@ const Distribution = enum(c_int) {
     beta = 5,
     geometric = 6,
     gamma = 7,
+    weibull = 8,
 };
 
 const RngError = error{
@@ -289,6 +290,16 @@ fn poisson(source: Source, lambda: fixed.Fixed) RngError!i64 {
         if (count == std.math.maxInt(i64)) return error.InvalidArgument;
         count += 1;
     }
+}
+
+fn weibull(source: Source, shape: fixed.Fixed, scale: fixed.Fixed) RngError!fixed.Fixed {
+    const one = fixed.fromInt(1);
+    const interval = try exponential(source, one);
+    const unit = if (fixed.cmp(shape, one) == 0)
+        interval
+    else
+        fixed.pow(interval, fixed.div(one, shape));
+    return fixed.mul(unit, scale);
 }
 
 fn gamma(source: Source, alpha: fixed.Fixed) RngError!fixed.Fixed {
@@ -587,6 +598,32 @@ fn gammaCurve(shape: fixed.Fixed, rate: fixed.Fixed, heights: []u16, x_min: *Fix
     }
     x_min.* = Fixed.fromInternal(fixed.div(minimum, rate));
     x_max.* = Fixed.fromInternal(fixed.div(maximum, rate));
+}
+
+fn weibullCurve(shape: fixed.Fixed, scale: fixed.Fixed, heights: []u16, x_min: *Fixed, x_max: *Fixed) void {
+    const one = fixed.fromInt(1);
+    var minimum = fixed.Fixed.zero;
+    var maximum = fixed.fromInt(4);
+    if (fixed.cmp(shape, one) >= 0) {
+        const spread = fixed.div(fixed.fromInt(6), shape);
+        minimum = fixed.sub(one, spread);
+        if (minimum.m < 0) minimum = fixed.Fixed.zero;
+        maximum = fixed.add(one, spread);
+    }
+    const span = fixed.sub(maximum, minimum);
+    const power = fixed.sub(shape, one);
+    const denominator = fixed.fromInt(@intCast(heights.len * 2));
+    var scores: [curve_max_samples]fixed.Fixed = undefined;
+    var peak = fixed.Fixed.zero;
+    for (scores[0..heights.len], 0..) |*score, i| {
+        const fraction = fixed.div(fixed.fromInt(@intCast(2 * i + 1)), denominator);
+        const logarithm = fixed.ln(fixed.add(minimum, fixed.mul(span, fraction)));
+        score.* = fixed.sub(fixed.mul(power, logarithm), fixed.exp(fixed.mul(shape, logarithm)));
+        if (i == 0 or fixed.cmp(score.*, peak) > 0) peak = score.*;
+    }
+    for (heights, scores[0..heights.len]) |*height, score| height.* = curveHeight(curveRelative(score, peak));
+    x_min.* = Fixed.fromInternal(fixed.mul(minimum, scale));
+    x_max.* = Fixed.fromInternal(fixed.mul(maximum, scale));
 }
 
 pub export fn randomz_drbg_init(
@@ -1009,6 +1046,23 @@ pub export fn randomz_gamma(
     return @intFromEnum(Status.ok);
 }
 
+pub export fn randomz_weibull(
+    fill: ?FillFn,
+    context: ?*anyopaque,
+    shape: Fixed,
+    scale: Fixed,
+    out: ?*Fixed,
+) callconv(.c) c_int {
+    if (!validFixed(shape) or !validFixed(scale) or shape.m <= 0 or scale.m <= 0)
+        return @intFromEnum(Status.invalid_argument);
+    if (!exponentIn(shape, -3, 20) or !exponentIn(scale, -20, 20))
+        return @intFromEnum(Status.numeric_error);
+    const output = out orelse return @intFromEnum(Status.invalid_argument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    output.* = Fixed.fromInternal(weibull(source, shape.internal(), scale.internal()) catch |err| return errorStatus(err));
+    return @intFromEnum(Status.ok);
+}
+
 pub export fn randomz_distribution_curve(
     distribution_value: c_int,
     first: Fixed,
@@ -1027,6 +1081,7 @@ pub export fn randomz_distribution_curve(
         5 => .beta,
         6 => .geometric,
         7 => .gamma,
+        8 => .weibull,
         else => return @intFromEnum(Status.invalid_argument),
     };
     if (!validFixed(first) or !validFixed(second) or
@@ -1086,6 +1141,13 @@ pub export fn randomz_distribution_curve(
             if (!exponentIn(first, -20, 20) or !exponentIn(second, -20, 20))
                 return @intFromEnum(Status.numeric_error);
             gammaCurve(first.internal(), second.internal(), samples, minimum, maximum);
+        },
+        .weibull => {
+            if (first.m <= 0 or second.m <= 0)
+                return @intFromEnum(Status.invalid_argument);
+            if (!exponentIn(first, -3, 20) or !exponentIn(second, -20, 20))
+                return @intFromEnum(Status.numeric_error);
+            weibullCurve(first.internal(), second.internal(), samples, minimum, maximum);
         },
     }
     return @intFromEnum(Status.ok);

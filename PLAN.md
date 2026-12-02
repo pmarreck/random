@@ -9,7 +9,6 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Canonical cross-platform build architecture
 
-- [x] Migrate build/run/test helpers, packaging and documentation together, retain recoverable legacy products and report unexecuted foreign-platform checks without changing global shell configuration (commit db8bdac; done 2026-10-23 17:07 EDT).
 - [x] Make every CLI's one-line --about identify its actual PF and applicable ABI variant, ignoring conflicting runtime target variables for compiled outputs (commit db8bdac; done 2026-10-23 17:07 EDT).
 
 ## Event-addressed RNG investigation
@@ -27,7 +26,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 ## Post-shipment distribution enhancements
 
 - [x] Expose `--gamma` across all six backends, reusing the Marsaglia-Tsang sampler with no beta stream change; cover exact cursor parity, charts, analytic CDF checks and benchmarks (this change; done 2026-12-01 19:02 EST).
-- [ ] Add `--weibull` for lifetime and latency models.
+- [x] Add `--weibull` for lifetime and latency models across six backends, with a four-byte draw, shape/scale charts and analytic CDF checks (this change; done 2026-12-02 15:43 EST).
 - [ ] Add `--pareto` and discrete `--zipf` for heavy-tailed values/frequencies.
 - [ ] Add discrete `--binomial` count distributions.
 - [ ] Add outlier-heavy `--cauchy` and `--student-t` distributions.
