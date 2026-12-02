@@ -4,7 +4,7 @@ import Geometric
 # Canonical chart geometry: integer relative heights, exact axis bounds and
 # a stem-rendering hint. Terminal, pixels and encodings live elsewhere.
 Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.{
-	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta]
+	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma]
 
 	heights : Chart -> List(U16)
 	heights = |model| model.heights
@@ -59,6 +59,12 @@ Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.
 				check_parameter(first, -20, 20, Bool.True)?
 				check_parameter(second, -20, 20, Bool.True)?
 				beta(first, second, capacity)
+			}
+			Gamma => {
+				if first.parts().0 <= 0 or second.parts().0 <= 0 return Err(Invalid)
+				check_parameter(first, -20, 20, Bool.True)?
+				check_parameter(second, -20, 20, Bool.True)?
+				gamma(first, second, capacity)
 			}
 		}
 	}
@@ -252,4 +258,25 @@ beta = |alpha, beta_shape, count| {
 		$heights = $heights.append(height(relative(score, maximum)?)?)
 	}
 	Ok({ heights: $heights, x_min: Fixed.zero, x_max: one, discrete: Bool.False })
+}
+
+gamma : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+gamma = |shape, rate, count| {
+	spread = six.mul(shape.sqrt()?)?
+	start = shape.sub(spread)?
+	minimum = if start.parts().0 < 0 Fixed.zero else start
+	maximum = shape.add(spread)?
+	span = maximum.sub(minimum)?
+	power = shape.sub(one)?
+	var $scores = []
+	for index in 0..<count {
+		t = minimum.add(span.mul(fraction(2 * index + 1, 2 * count)?)?)?
+		$scores = $scores.append(power.mul(t.ln()?)?.sub(t)?)
+	}
+	peak = maximum_score($scores)?
+	var $heights = []
+	for score in $scores {
+		$heights = $heights.append(height(relative(score, peak)?)?)
+	}
+	Ok({ heights: $heights, x_min: minimum.div(rate)?, x_max: maximum.div(rate)?, discrete: Bool.False })
 }

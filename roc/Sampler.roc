@@ -70,8 +70,7 @@ Sampler :: [].{
 		}
 	}
 
-	# Gamma is already needed internally by beta; CLI exposure is a separate
-	# planned feature and is not implied by this library method.
+	# Unit-rate variate, also used internally by beta.
 	gamma : Fixed -> Draw(Fixed)
 	gamma = |alpha| {
 		match parameters(alpha, Fixed.zero, -20, 20, 0, 0, Bool.True, Bool.False) {
@@ -92,6 +91,14 @@ Sampler :: [].{
 					Err(problem) => Draw.fail(problem)
 				}
 			}
+		}
+	}
+
+	gamma_with_rate : Fixed, Fixed -> Draw(Fixed)
+	gamma_with_rate = |shape, rate| {
+		match parameters(shape, rate, -20, 20, -20, 20, Bool.True, Bool.True) {
+			Err(problem) => Draw.fail(problem)
+			Ok(_) => gamma(shape).and_then(|value| Draw.from_try(value.div(rate)))
 		}
 	}
 

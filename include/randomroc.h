@@ -24,7 +24,8 @@ typedef enum randomroc_status {
 typedef enum randomroc_distribution {
 	RANDOMROC_DISTRIBUTION_NORMAL = 1, RANDOMROC_DISTRIBUTION_EXPONENTIAL = 2,
 	RANDOMROC_DISTRIBUTION_POISSON = 3, RANDOMROC_DISTRIBUTION_LOG_NORMAL = 4,
-	RANDOMROC_DISTRIBUTION_BETA = 5, RANDOMROC_DISTRIBUTION_GEOMETRIC = 6
+	RANDOMROC_DISTRIBUTION_BETA = 5, RANDOMROC_DISTRIBUTION_GEOMETRIC = 6,
+	RANDOMROC_DISTRIBUTION_GAMMA = 7
 } randomroc_distribution;
 
 /* Integer-only canonical value m * 2^(e-62), with zero represented by 0/0.
@@ -43,6 +44,8 @@ RANDOMROC_API int randomroc_exponential(randomroc_fill_fn, void *, randomroc_fix
 RANDOMROC_API int randomroc_poisson(randomroc_fill_fn, void *, randomroc_fixed, int64_t *);
 RANDOMROC_API int randomroc_log_normal(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
 RANDOMROC_API int randomroc_beta(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
+/* Shape/rate parameterization; both parameters must be in [2^-20, 2^21). */
+RANDOMROC_API int randomroc_gamma(randomroc_fill_fn, void *, randomroc_fixed, randomroc_fixed, randomroc_fixed *);
 RANDOMROC_API int randomroc_range(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 RANDOMROC_API int randomroc_normal_int(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 /* Failures before success, canonical arbitrary-width unsigned BLIP v1.2.

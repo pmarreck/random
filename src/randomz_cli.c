@@ -60,7 +60,8 @@ typedef enum distribution {
 	DIST_POISSON,
 	DIST_GEOMETRIC,
 	DIST_LOG_NORMAL,
-	DIST_BETA
+	DIST_BETA,
+	DIST_GAMMA
 } distribution;
 
 typedef enum chart_renderer {
@@ -123,6 +124,7 @@ typedef struct options {
 	bool probability_set;
 	bool alpha_set;
 	bool beta_set;
+	bool shape_set;
 	randomz_fixed mean;
 	randomz_fixed stddev;
 	randomz_fixed rate;
@@ -130,6 +132,7 @@ typedef struct options {
 	randomz_fixed probability;
 	randomz_fixed alpha;
 	randomz_fixed beta;
+	randomz_fixed shape;
 	const char *mean_text;
 	const char *stddev_text;
 	const char *rate_text;
@@ -137,6 +140,7 @@ typedef struct options {
 	const char *probability_text;
 	const char *alpha_text;
 	const char *beta_text;
+	const char *shape_text;
 } options;
 
 typedef struct entropy_source {
@@ -483,6 +487,7 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --geometric     Failures before success; default probability 0.5");
 	puts("      --log-normal    Log-normal distribution");
 	puts("      --beta[=B]      Beta distribution; optional B replaces default beta 2");
+	puts("      --gamma[=K]     Gamma distribution; default shape 2, rate 1");
 	puts("");
 	puts("Stdin operations:");
 	puts("      --choose        Pick one random item from stdin");
@@ -510,7 +515,7 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --no-wait       Use nonblocking getrandom; fail if the pool is not ready");
 	puts("      --mean M        Set mean for normal/log-normal; Poisson lambda alias");
 	puts("      --stddev S      Set stddev for normal/log-normal");
-	puts("      --rate R        Set exponential rate");
+	puts("      --rate R        Set exponential or Gamma rate");
 	puts("      --lambda L      Set Poisson lambda (clearer alias for --mean)");
 	puts("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100");
 	puts("      --alpha A       Set alpha for beta distribution");
@@ -565,6 +570,9 @@ static distribution help_distribution_from_args(int argc, char **argv)
 		} else if (strcmp(argv[i], "--beta") == 0 ||
 			strncmp(argv[i], "--beta=", 7) == 0) {
 			candidate = DIST_BETA;
+		} else if (strcmp(argv[i], "--gamma") == 0 ||
+			strncmp(argv[i], "--gamma=", 8) == 0) {
+			candidate = DIST_GAMMA;
 		}
 		if (candidate == DIST_UNIFORM) continue;
 		if (selected != DIST_UNIFORM && selected != candidate) return DIST_UNIFORM;
@@ -859,7 +867,7 @@ static int apply_state(options *opts, const char *range_literal)
 		}
 	}
 	static const char *const args_allowed[] = {"op", "distribution", "range", "count",
-		"mean", "stddev", "rate", "lambda", "alpha", "beta", "precision", "binary",
+		"mean", "stddev", "rate", "lambda", "alpha", "beta", "shape", "precision", "binary",
 		"encoding", "delim", "p"};
 	for (size_t i = 0; i < args->member_count; ++i) {
 		if (!json_key_allowed(args->members[i].key, args_allowed,
@@ -888,6 +896,7 @@ static int apply_state(options *opts, const char *range_literal)
 			else if (strcmp(dist, "geometric") == 0) opts->dist = DIST_GEOMETRIC;
 			else if (strcmp(dist, "log-normal") == 0) opts->dist = DIST_LOG_NORMAL;
 			else if (strcmp(dist, "beta") == 0) opts->dist = DIST_BETA;
+			else if (strcmp(dist, "gamma") == 0) opts->dist = DIST_GAMMA;
 			else { print_error("state distribution is unsupported"); return 1; }
 			opts->dist_count = opts->dist == DIST_UNIFORM ? 0 : 1;
 		}
@@ -965,6 +974,12 @@ static int apply_state(options *opts, const char *range_literal)
 		fixed_error = inherit_fixed_state(args, "rate", &opts->rate_set, &opts->rate,
 			&opts->rate_text, error, sizeof(error));
 		break;
+	case DIST_GAMMA:
+		fixed_error = inherit_fixed_state(args, "shape", &opts->shape_set, &opts->shape,
+			&opts->shape_text, error, sizeof(error)) ||
+			inherit_fixed_state(args, "rate", &opts->rate_set, &opts->rate,
+				&opts->rate_text, error, sizeof(error));
+		break;
 	case DIST_POISSON:
 		fixed_error = inherit_fixed_state(args, "mean", &opts->mean_set, &opts->mean,
 			&opts->mean_text, error, sizeof(error)) ||
@@ -988,7 +1003,7 @@ static int apply_state(options *opts, const char *range_literal)
 		(opts->rate_set && opts->rate.m <= 0) ||
 		(opts->lambda_set && opts->lambda.m <= 0) ||
 		(opts->alpha_set && opts->alpha.m <= 0) ||
-		(opts->beta_set && opts->beta.m <= 0)) {
+		(opts->beta_set && opts->beta.m <= 0) || (opts->shape_set && opts->shape.m <= 0)) {
 		print_error("state distribution scale/shape parameters must be positive");
 		return 1;
 	}
@@ -1099,12 +1114,13 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			select_distribution(opts, DIST_GEOMETRIC);
 		} else if (strcmp(arg, "--log-normal") == 0) {
 			select_distribution(opts, DIST_LOG_NORMAL);
-		} else if (strcmp(arg, "--beta") == 0 ||
-			attached_option_value(arg, "--beta") != NULL) {
-			select_distribution(opts, DIST_BETA);
-			value = attached_option_value(arg, "--beta");
+		} else if (strcmp(arg, "--beta") == 0 || attached_option_value(arg, "--beta") != NULL ||
+			strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL) {
+			bool is_gamma = strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL;
+			select_distribution(opts, is_gamma ? DIST_GAMMA : DIST_BETA);
+			value = attached_option_value(arg, is_gamma ? "--gamma" : "--beta");
 			if (value != NULL && *value == '\0') {
-				print_error("--beta value must be a number");
+				print_error(is_gamma ? "--gamma value must be a number" : "--beta value must be a number");
 				return 1;
 			}
 			if (value == NULL && i + 1 < argc) {
@@ -1118,16 +1134,22 @@ static int parse_arguments(int argc, char **argv, options *opts)
 				if (numeric || (candidate[0] != '-' && !range)) value = argv[++i];
 			}
 			if (value != NULL) {
-				if (parse_fixed_arg(value, &opts->beta) != RANDOMZ_OK) {
-					print_error("--beta value must be a number");
+				randomz_fixed *parameter = is_gamma ? &opts->shape : &opts->beta;
+				if (parse_fixed_arg(value, parameter) != RANDOMZ_OK) {
+					print_error(is_gamma ? "--gamma value must be a number" : "--beta value must be a number");
 					return 1;
 				}
-				if (opts->beta.m <= 0) {
-					print_error("--beta parameter must be positive");
+				if (parameter->m <= 0) {
+					print_error(is_gamma ? "--gamma parameter must be positive" : "--beta parameter must be positive");
 					return 1;
 				}
-				opts->beta_set = true;
-				opts->beta_text = value;
+				if (is_gamma) {
+					opts->shape_set = true;
+					opts->shape_text = value;
+				} else {
+					opts->beta_set = true;
+					opts->beta_text = value;
+				}
 			}
 		} else if (strcmp(arg, "--binaryoutput") == 0 || strcmp(arg, "-b") == 0) {
 			opts->binary_output = true;
@@ -1478,8 +1500,14 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		print_error("--stddev is not used by the selected distribution");
 		return 1;
 	}
-	if (opts->rate_set && opts->dist != DIST_EXPONENTIAL) {
-		print_error("--rate requires --exponential");
+	if (opts->rate_set && opts->dist != DIST_EXPONENTIAL && opts->dist != DIST_GAMMA) {
+		print_error("--rate requires --exponential or --gamma");
+		return 1;
+	}
+	if (opts->dist == DIST_GAMMA &&
+		((opts->shape_set && (opts->shape.e < -20 || opts->shape.e > 20)) ||
+		 (opts->rate_set && (opts->rate.e < -20 || opts->rate.e > 20)))) {
+		print_error("Gamma shape and rate must be in [2^-20, 2^21)");
 		return 1;
 	}
 	if (opts->lambda_set && opts->dist != DIST_POISSON) {
@@ -1704,6 +1732,11 @@ static int generate_value(const options *opts, rng_source *source,
 		return randomz_beta(source->fill, source->context,
 			opts->alpha_set ? opts->alpha : fixed_integer(2),
 			opts->beta_set ? opts->beta : fixed_integer(2), &value->fixed);
+	case DIST_GAMMA:
+		value->is_fixed = true;
+		return randomz_gamma(source->fill, source->context,
+			opts->shape_set ? opts->shape : fixed_integer(2),
+			opts->rate_set ? opts->rate : fixed_integer(1), &value->fixed);
 	case DIST_NORMAL:
 		if (opts->mean_set || opts->stddev_set) {
 			randomz_fixed output;
@@ -2288,6 +2321,7 @@ static const char *distribution_name(distribution dist)
 	case DIST_GEOMETRIC: return "geometric";
 	case DIST_LOG_NORMAL: return "log-normal";
 	case DIST_BETA: return "beta";
+	case DIST_GAMMA: return "gamma";
 	case DIST_UNIFORM:
 	default: return "uniform";
 	}
@@ -2339,9 +2373,12 @@ static int write_metadata(const options *opts, const randomz_drbg *drbg,
 			} else if (opts->dist == DIST_BETA) {
 				if (write_arg_string(stream, &first, "alpha", opts->alpha_text != NULL ? opts->alpha_text : "2") ||
 					write_arg_string(stream, &first, "beta", opts->beta_text != NULL ? opts->beta_text : "2")) return 1;
+			} else if (opts->dist == DIST_GAMMA) {
+				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "2") ||
+					write_arg_string(stream, &first, "rate", opts->rate_text != NULL ? opts->rate_text : "1")) return 1;
 			}
 			if (!opts->binary_output && (opts->dist == DIST_EXPONENTIAL || opts->dist == DIST_LOG_NORMAL ||
-				opts->dist == DIST_BETA)) {
+				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA)) {
 				snprintf(number, sizeof(number), "%zu", opts->precision);
 				if (write_arg_string(stream, &first, "precision", number)) return 1;
 			}
@@ -2385,6 +2422,7 @@ static randomz_distribution public_distribution(distribution dist)
 	case DIST_GEOMETRIC: return RANDOMZ_DISTRIBUTION_GEOMETRIC;
 	case DIST_LOG_NORMAL: return RANDOMZ_DISTRIBUTION_LOG_NORMAL;
 	case DIST_BETA: return RANDOMZ_DISTRIBUTION_BETA;
+	case DIST_GAMMA: return RANDOMZ_DISTRIBUTION_GAMMA;
 	case DIST_UNIFORM:
 	default: return 0;
 	}
@@ -2430,6 +2468,11 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		first = opts->alpha_set ? opts->alpha : two;
 		second = opts->beta_set ? opts->beta : two;
 		break;
+	case DIST_GAMMA:
+		title = "Gamma";
+		first = opts->shape_set ? opts->shape : two;
+		second = opts->rate_set ? opts->rate : one;
+		break;
 	case DIST_UNIFORM:
 	default:
 		print_error("--view requires exactly one alternate distribution");
@@ -2450,6 +2493,9 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		const char *lambda_text = opts->lambda_text != NULL ? opts->lambda_text :
 			(opts->mean_text != NULL ? opts->mean_text : "1");
 		printf("Parameters: lambda=%s.\n", lambda_text);
+	} else if (opts->dist == DIST_GAMMA) {
+		printf("Parameters: shape=%s, rate=%s.\n", opts->shape_text != NULL ? opts->shape_text : "2",
+			opts->rate_text != NULL ? opts->rate_text : "1");
 	} else {
 		printf("Parameters: alpha=%s, beta=%s.\n",
 			opts->alpha_text != NULL ? opts->alpha_text : "2",

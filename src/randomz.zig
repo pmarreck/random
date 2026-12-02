@@ -63,6 +63,7 @@ const Distribution = enum(c_int) {
     log_normal = 4,
     beta = 5,
     geometric = 6,
+    gamma = 7,
 };
 
 const RngError = error{
@@ -565,6 +566,29 @@ fn betaCurve(
     }
 }
 
+fn gammaCurve(shape: fixed.Fixed, rate: fixed.Fixed, heights: []u16, x_min: *Fixed, x_max: *Fixed) void {
+    const spread = fixed.mul(fixed.fromInt(6), fixed.sqrt(shape));
+    const start = fixed.sub(shape, spread);
+    const minimum = if (start.m < 0) fixed.Fixed.zero else start;
+    const maximum = fixed.add(shape, spread);
+    const span = fixed.sub(maximum, minimum);
+    const power = fixed.sub(shape, fixed.fromInt(1));
+    const denominator = fixed.fromInt(@intCast(heights.len * 2));
+    var scores: [curve_max_samples]fixed.Fixed = undefined;
+    var peak = fixed.Fixed.zero;
+    for (scores[0..heights.len], 0..) |*score, i| {
+        const fraction = fixed.div(fixed.fromInt(@intCast(2 * i + 1)), denominator);
+        const t = fixed.add(minimum, fixed.mul(span, fraction));
+        score.* = fixed.sub(fixed.mul(power, fixed.ln(t)), t);
+        if (i == 0 or fixed.cmp(score.*, peak) > 0) peak = score.*;
+    }
+    for (heights, scores[0..heights.len]) |*height, score| {
+        height.* = curveHeight(curveRelative(score, peak));
+    }
+    x_min.* = Fixed.fromInternal(fixed.div(minimum, rate));
+    x_max.* = Fixed.fromInternal(fixed.div(maximum, rate));
+}
+
 pub export fn randomz_drbg_init(
     state: ?*Drbg,
     seed_material: ?[*]const u8,
@@ -967,6 +991,24 @@ pub export fn randomz_beta(
     return @intFromEnum(Status.ok);
 }
 
+pub export fn randomz_gamma(
+    fill: ?FillFn,
+    context: ?*anyopaque,
+    shape: Fixed,
+    rate: Fixed,
+    out: ?*Fixed,
+) callconv(.c) c_int {
+    if (!validFixed(shape) or !validFixed(rate) or shape.m <= 0 or rate.m <= 0)
+        return @intFromEnum(Status.invalid_argument);
+    if (!exponentIn(shape, -20, 20) or !exponentIn(rate, -20, 20))
+        return @intFromEnum(Status.numeric_error);
+    const output = out orelse return @intFromEnum(Status.invalid_argument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    const unit = gamma(source, shape.internal()) catch |err| return errorStatus(err);
+    output.* = Fixed.fromInternal(fixed.div(unit, rate.internal()));
+    return @intFromEnum(Status.ok);
+}
+
 pub export fn randomz_distribution_curve(
     distribution_value: c_int,
     first: Fixed,
@@ -984,6 +1026,7 @@ pub export fn randomz_distribution_curve(
         4 => .log_normal,
         5 => .beta,
         6 => .geometric,
+        7 => .gamma,
         else => return @intFromEnum(Status.invalid_argument),
     };
     if (!validFixed(first) or !validFixed(second) or
@@ -1036,6 +1079,13 @@ pub export fn randomz_distribution_curve(
             if (!exponentIn(first, -20, 20) or !exponentIn(second, -20, 20))
                 return @intFromEnum(Status.numeric_error);
             betaCurve(first.internal(), second.internal(), samples, minimum, maximum);
+        },
+        .gamma => {
+            if (first.m <= 0 or second.m <= 0)
+                return @intFromEnum(Status.invalid_argument);
+            if (!exponentIn(first, -20, 20) or !exponentIn(second, -20, 20))
+                return @intFromEnum(Status.numeric_error);
+            gammaCurve(first.internal(), second.internal(), samples, minimum, maximum);
         },
     }
     return @intFromEnum(Status.ok);

@@ -67,6 +67,9 @@ def log_normal(mean: Fixed.Fixed, stddev: Fixed.Fixed) -> Draw.Program(Fixed.Fix
 def gamma(alpha: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.gamma(alpha)
 
+def gamma_with_rate(shape: Fixed.Fixed, rate: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	Sampler.gamma_with_rate(shape, rate)
+
 def beta(alpha: Fixed.Fixed, shape: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.beta(alpha, shape)
 

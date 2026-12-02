@@ -240,7 +240,7 @@ def logNormal (source : Source) (mean stddev : Value) : IO (Result Value) := do
           let some value := exp? sample | return .error "RNG core failed: numeric failure"
           pure (.ok (value, source))
 
-private def gamma : Nat → Source → Value → IO (Result Value)
+private def gammaUnit : Nat → Source → Value → IO (Result Value)
   | 0, _, _ => pure (.error "RNG core failed: position overflow")
   | fuel + 1, source, alpha => do
       let one := fromInt 1
@@ -248,7 +248,7 @@ private def gamma : Nat → Source → Value → IO (Result Value)
         match ← nonzeroUniform source with
         | .error message => pure (.error message)
         | .ok (u, source) =>
-            match ← gamma fuel source (add one alpha) with
+            match ← gammaUnit fuel source (add one alpha) with
             | .error message => pure (.error message)
             | .ok (recursive, source) =>
                 let some powered := pow? u (div one alpha) |
@@ -265,7 +265,7 @@ private def gamma : Nat → Source → Value → IO (Result Value)
         | .ok (x, source) =>
             let v := add one (mul scale x)
             if v.m ≤ 0 then
-              gamma fuel source alpha
+              gammaUnit fuel source alpha
             else
               let v3 := mul (mul v v) v
               match ← uniform source with
@@ -277,7 +277,7 @@ private def gamma : Nat → Source → Value → IO (Result Value)
                   if compare u quick < 0 then
                     pure (.ok (mul d v3, source))
                   else if u.m = 0 then
-                    gamma fuel source alpha
+                    gammaUnit fuel source alpha
                   else
                     let some logarithm := ln? u |
                       return .error "RNG core failed: numeric failure"
@@ -288,7 +288,18 @@ private def gamma : Nat → Source → Value → IO (Result Value)
                     if compare logarithm rhs < 0 then
                       pure (.ok (mul d v3, source))
                     else
-                      gamma fuel source alpha
+                      gammaUnit fuel source alpha
+
+def gamma (source : Source) (shape rate : Value) : IO (Result Value) := do
+  let some parameters := GammaParameters.create shape rate |
+    return .error "RNG core failed: invalid Gamma parameters"
+  match source with
+  | .deterministic deterministic =>
+      pure (liftCanonical deterministic (Randoml.gamma deterministic.state parameters))
+  | .entropy _ =>
+      match ← gammaUnit (availableFuel source 4) source parameters.shape.value with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (div value parameters.rate.value, source))
 
 def beta (source : Source) (alpha beta : Value) : IO (Result Value) := do
   let some parameters := BetaParameters.create alpha beta |
@@ -298,10 +309,10 @@ def beta (source : Source) (alpha beta : Value) : IO (Result Value) := do
       pure (liftCanonical deterministic (Randoml.beta deterministic.state parameters))
   | .entropy _ =>
       let fuel := availableFuel source 4
-      match ← gamma fuel source parameters.alpha.value with
+      match ← gammaUnit fuel source parameters.alpha.value with
       | .error message => pure (.error message)
       | .ok (x, source) =>
-          match ← gamma fuel source parameters.beta.value with
+          match ← gammaUnit fuel source parameters.beta.value with
           | .error message => pure (.error message)
           | .ok (y, source) => pure (.ok (div x (add x y), source))
 

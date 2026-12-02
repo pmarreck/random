@@ -243,6 +243,10 @@ int randomroc_beta(randomroc_fill_fn fill, void *source, randomroc_fixed alpha,
 	randomroc_fixed beta, randomroc_fixed *out) {
 	return numeric_call(fill, source, 5, alpha, beta, out);
 }
+int randomroc_gamma(randomroc_fill_fn fill, void *source, randomroc_fixed shape,
+	randomroc_fixed rate, randomroc_fixed *out) {
+	return numeric_call(fill, source, 28, shape, rate, out);
+}
 int randomroc_range(randomroc_fill_fn fill, void *source, int64_t first,
 	int64_t last, int64_t *out) {
 	return integer_call(fill, source, 6, (randomroc_fixed){0, 0}, first, last, out);

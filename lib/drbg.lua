@@ -139,6 +139,12 @@ function M.from_state(state)
 		assert(me <= 27 and se <= 23, "log-normal parameters are outside the supported domain")
 		return distributions.log_normal(mm, me, sm, se, function() return self:u64() end)
 	end
+	function rng:gamma(sm, se, rm, re)
+		fixed_parameter(sm, se, true)
+		fixed_parameter(rm, re, true)
+		return distributions.gamma_scaled(sm, se, rm, re, function() return self:uniform() end,
+			function() return self:u64() end)
+	end
 	function rng:beta(am, ae, bm, be)
 		fixed_parameter(am, ae, true)
 		fixed_parameter(bm, be, true)

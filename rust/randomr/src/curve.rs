@@ -23,6 +23,8 @@ pub enum Distribution {
 	LogNormal,
 	/// Beta density.
 	Beta,
+	/// Gamma density.
+	Gamma,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,6 +77,7 @@ impl Curve {
 				geometric_curve(first, count)
 			}
 			Distribution::Beta => beta_curve(first, second, count),
+			Distribution::Gamma => gamma_curve(first, second, count),
 		}
 	}
 }
@@ -318,6 +321,36 @@ fn beta_curve(alpha: Fixed, beta: Fixed, count: usize) -> Result<Curve, Error> {
 		heights,
 		x_min: Fixed::ZERO,
 		x_max: Fixed::from_i64(1),
+	})
+}
+
+fn gamma_curve(shape: Fixed, rate: Fixed, count: usize) -> Result<Curve, Error> {
+	require_positive(shape, -20, 20)?;
+	require_positive(rate, -20, 20)?;
+	let spread = Fixed::from_i64(6).mul(shape.sqrt()?)?;
+	let start = shape.sub(spread)?;
+	let minimum = if start.m() < 0 { Fixed::ZERO } else { start };
+	let maximum = shape.add(spread)?;
+	let span = maximum.sub(minimum)?;
+	let power = shape.sub(Fixed::from_i64(1))?;
+	let mut scores = Vec::with_capacity(count);
+	for i in 0..count {
+		let t = minimum.add(span.mul(fraction(2 * i + 1, 2 * count)?)?)?;
+		scores.push(power.mul(t.ln()?)?.sub(t)?);
+	}
+	let peak = scores
+		.iter()
+		.copied()
+		.max_by(|a, b| a.cmp_value(*b))
+		.unwrap();
+	let heights = scores
+		.into_iter()
+		.map(|score| height(relative(score, peak)?))
+		.collect::<Result<Vec<_>, Error>>()?;
+	Ok(Curve {
+		heights,
+		x_min: minimum.div(rate)?,
+		x_max: maximum.div(rate)?,
 	})
 }
 

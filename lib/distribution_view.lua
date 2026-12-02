@@ -214,6 +214,27 @@ local function beta_curve(alpha, beta_parameter, capacity)
 	return heights, capacity, ZERO, ONE, false
 end
 
+local function gamma_curve(shape, rate, capacity)
+	assert(shape[1] > 0 and rate[1] > 0 and shape[2] >= -20 and shape[2] <= 20 and
+		rate[2] >= -20 and rate[2] <= 20, "gamma parameters are outside the supported domain")
+	local spread = mul(SIX, sqrt(shape))
+	local minimum = sub(shape, spread)
+	if minimum[1] < 0 then minimum = ZERO end
+	local maximum = add(shape, spread)
+	local span = sub(maximum, minimum)
+	local power = sub(shape, ONE)
+	local scores, peak = {}, nil
+	for i = 0, capacity - 1 do
+		local t = add(minimum, mul(span, fraction(2 * i + 1, 2 * capacity)))
+		local score = sub(mul(power, ln(t)), t)
+		scores[i + 1] = score
+		if not peak or cmp(score, peak) > 0 then peak = score end
+	end
+	local heights = {}
+	for i = 1, capacity do heights[i] = height(relative(scores[i], peak)) end
+	return heights, capacity, div(minimum, rate), div(maximum, rate), false
+end
+
 function M.curve(key, first, second, capacity)
 	assert(capacity >= 2 and capacity <= 4096, "distribution view capacity out of range")
 	if key == "normal" then return normal_curve(first, second, capacity) end
@@ -222,6 +243,7 @@ function M.curve(key, first, second, capacity)
 	if key == "geometric" then return geometric_curve(first, capacity) end
 	if key == "log_normal" then return log_normal_curve(first, second, capacity) end
 	if key == "beta" then return beta_curve(first, second, capacity) end
+	if key == "gamma" then return gamma_curve(first, second, capacity) end
 	error("unknown distribution view: " .. tostring(key))
 end
 

@@ -163,6 +163,14 @@ def gamma(+alpha: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 				arithmetic(Fixed.mul(g, p))
 		), u => gamma_large(alpha)))
 
+def gamma_with_rate(+shape: Fixed.Fixed, +rate: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	guard(Fixed.Fixed, parameter(shape, 4294967276, 20, True{}), u =>
+		guard(Fixed.Fixed, parameter(rate, 4294967276, 20, True{}), u => (
+			do Draw.Program<Fixed.Fixed>:
+				value : Fixed.Fixed <- gamma(shape)
+				arithmetic(Fixed.div(value, rate))
+		)))
+
 def beta(+alpha: Fixed.Fixed, +shape: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	guard(Fixed.Fixed, parameter(alpha, 4294967276, 20, True{}), u =>
 		guard(Fixed.Fixed, parameter(shape, 4294967276, 20, True{}), u => (

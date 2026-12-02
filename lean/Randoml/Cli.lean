@@ -104,7 +104,7 @@ def firstSome (first second : Option α) : Option α :=
   | some value => some value
   | none => second
 
-def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta probability : Option NamedFixed)
+def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape probability : Option NamedFixed)
     (defaults : Bool) : Chart.Spec :=
   let zero := fromInt 0
   let one := fromInt 1
@@ -151,6 +151,14 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta probability : Op
         parameters := s!"Parameters: alpha={alpha.map (·.text) |>.getD "2"}, beta={beta.map (·.text) |>.getD "2"}." }
   | .uniform =>
       { kind := .normal, first := zero, second := one, title := "", parameters := "" }
+  | .gamma =>
+      let shape := chooseParameter defaults shape
+      let rate := chooseParameter defaults rate
+      { kind := .gamma
+        first := shape.map (·.value) |>.getD two
+        second := rate.map (·.value) |>.getD one
+        title := "Gamma"
+        parameters := s!"Parameters: shape={shape.map (·.text) |>.getD "2"}, rate={rate.map (·.text) |>.getD "1"}." }
 
 def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := Id.run do
   let mut selected := if normalInvocation program then Mode.normal else .uniform
@@ -163,7 +171,11 @@ def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := 
         | "--geometric" => some .geometric
         | "--log-normal" => some .logNormal
         | "--beta" => some .beta
-        | _ => if argument.startsWith "--beta=" then some .beta else none
+        | "--gamma" => some .gamma
+        | _ =>
+            if argument.startsWith "--beta=" then some .beta
+            else if argument.startsWith "--gamma=" then some .gamma
+            else none
       if let some candidate := candidate then
         if selected != .uniform ∧ selected != candidate then return .uniform
         selected := candidate
@@ -198,6 +210,7 @@ def embeddedKey : Mode → String
   | .geometric => "geometric"
   | .logNormal => "log_normal"
   | .beta => "beta"
+  | .gamma => "gamma"
   | .uniform => ""
 
 def renderEmbeddedKitty (chart : GeneratedCharts.EmbeddedChart) (tmux : Bool) :
@@ -285,6 +298,7 @@ def helpText (program : String) : String :=
     "      --geometric     Failures before success; default probability 0.5",
     "      --log-normal    Log-normal distribution",
     "      --beta[=B]      Beta distribution; optional B replaces default beta 2",
+    "      --gamma[=K]     Gamma distribution; default shape 2, rate 1",
     "",
     "Stdin operations:",
     "      --choose        Pick one random item from stdin",
@@ -312,7 +326,7 @@ def helpText (program : String) : String :=
     "      --no-wait       Use nonblocking getrandom; fail if the pool is not ready",
     "      --mean M        Set mean for normal/log-normal; Poisson lambda alias",
     "      --stddev S      Set stddev for normal/log-normal",
-    "      --rate R        Set exponential rate",
+    "      --rate R        Set exponential or Gamma rate",
     "      --lambda L      Set Poisson lambda (clearer alias for --mean)",
     "      --probability P Set geometric success probability; accepts 1e-20 or 2^-100",
     "      --alpha A       Set alpha for beta distribution",
@@ -435,6 +449,11 @@ def generate (options : Options) (source : CliSource.Source)
           (options.beta.map (·.value) |>.getD two) with
       | .error message => pure (.error message)
       | .ok (value, source) => pure (.ok (.fixed value, source))
+  | .gamma =>
+      match ← CliSource.gamma source (options.shape.map (·.value) |>.getD two)
+          (options.rate.map (·.value) |>.getD one) with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.fixed value, source))
 
 def generatedText (options : Options) : Generated → Except String String
   | .count value => pure (if options.encoding == .hex then String.ofList (Nat.toDigits 16 value) else toString value)
@@ -539,6 +558,7 @@ def modeName : Mode → String
   | .geometric => "geometric"
   | .logNormal => "log-normal"
   | .beta => "beta"
+  | .gamma => "gamma"
 
 def asciiWhitespace (byte : UInt8) : Bool :=
   byte = 9 ∨ byte = 10 ∨ byte = 11 ∨ byte = 12 ∨ byte = 13 ∨ byte = 32
@@ -697,7 +717,8 @@ def pushStringField (fields : Array String) (key value : String) : Array String 
 /-- Continuation metadata carries decimal precision only for textual fractions. -/
 def stateNeedsPrecision (options : Options) : Bool :=
   !options.binary &&
-    (options.mode == .exponential || options.mode == .logNormal || options.mode == .beta)
+    (options.mode == .exponential || options.mode == .logNormal ||
+      options.mode == .beta || options.mode == .gamma)
 
 theorem binary_state_needs_no_precision (options : Options) (h : options.binary = true) :
     stateNeedsPrecision options = false := by
@@ -742,6 +763,9 @@ def canonicalArgs (options : Options) (bounds : Option (Int × Int × Nat)) :
   | .beta =>
       fields := pushStringField fields "alpha" (options.alpha.map (·.text) |>.getD "2")
       fields := pushStringField fields "beta" (options.beta.map (·.text) |>.getD "2")
+  | .gamma =>
+      fields := pushStringField fields "shape" (options.shape.map (·.text) |>.getD "2")
+      fields := pushStringField fields "rate" (options.rate.map (·.text) |>.getD "1")
   | .uniform => pure ()
   if stateNeedsPrecision options then
     fields := pushStringField fields "precision" (toString options.precision)
@@ -870,7 +894,7 @@ def run (arguments : Array ByteArray) : IO (Except String Unit) := do
   if options.view then
     return ← printChart arguments
       (chartSpec options.mode options.mean options.stddev options.rate options.lambda
-        options.alpha options.beta options.probability false) false
+        options.alpha options.beta options.shape options.probability false) false
   runGeneration options
 
 @[export randoml_cli_run]

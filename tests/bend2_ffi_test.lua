@@ -18,6 +18,7 @@ int randomb_normal(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, random
 int randomb_exponential(randomb_fill_fn, void *, randomb_fixed, randomb_fixed *);
 int randomb_log_normal(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
 int randomb_beta(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
+int randomb_gamma(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
 int randomb_poisson(randomb_fill_fn, void *, randomb_fixed, int64_t *);
 int randomb_range(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 int randomb_normal_int(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
@@ -60,10 +61,11 @@ local fill = ffi.cast('randomb_fill_fn', function(context, output, length)
 end)
 local zero = ffi.new('randomb_fixed', {0, 0})
 local one = ffi.new('randomb_fixed', {fx.from_int(1)})
+local half = ffi.new('randomb_fixed', {fx.parse('0.5')})
 local out = ffi.new('randomb_fixed[1]')
 local integer = ffi.new('int64_t[1]')
 local checks = 0
-for _, mode in ipairs({'normal', 'exponential', 'log_normal', 'beta', 'poisson', 'range', 'normal_int'}) do
+for _, mode in ipairs({'normal', 'exponential', 'log_normal', 'beta', 'gamma', 'poisson', 'range', 'normal_int'}) do
 	assert(lib.randomb_drbg_init(state, seed_buffer) == 0)
 	oracle = drbg.new(seed)
 	for i = 1, 128 do
@@ -74,6 +76,9 @@ for _, mode in ipairs({'normal', 'exponential', 'log_normal', 'beta', 'poisson',
 		elseif mode == 'beta' then
 			status = invoke(lib, 'randomb_beta', fill, state, one, one, out)
 			m, e = oracle:beta(one.m, one.e, one.m, one.e)
+		elseif mode == 'gamma' then
+			status = invoke(lib, 'randomb_gamma', fill, state, half, one, out)
+			m, e = oracle:gamma(half.m, half.e, one.m, one.e)
 		elseif mode == 'exponential' then
 			status = invoke(lib, 'randomb_exponential', fill, state, one, out)
 			m, e = oracle:exponential(one.m, one.e)

@@ -42,7 +42,7 @@ pub mod entropy;
 pub use batch::{BatchError, normal_int_batch};
 pub use curve::{Curve, Distribution};
 pub use distribution::{
-	beta, exponential, log_normal, normal, normal_int, poisson, range, uniform,
+	beta, exponential, gamma, log_normal, normal, normal_int, poisson, range, uniform,
 };
 pub use drbg::Drbg;
 pub use error::Error;

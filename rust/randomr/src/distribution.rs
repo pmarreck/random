@@ -146,14 +146,14 @@ pub fn log_normal(
 	value.exp()
 }
 
-fn gamma(source: &mut impl ByteSource, alpha: Fixed) -> Result<Fixed, Error> {
+fn gamma_unit(source: &mut impl ByteSource, alpha: Fixed) -> Result<Fixed, Error> {
 	let one = Fixed::from_i64(1);
 	if alpha.m() <= 0 {
 		return Err(Error::InvalidArgument);
 	}
 	if alpha.cmp_value(one).is_lt() {
 		let u = nonzero_uniform(source)?;
-		let g = gamma(source, one.add(alpha)?)?;
+		let g = gamma_unit(source, one.add(alpha)?)?;
 		return g.mul(u.pow(one.div(alpha)?)?);
 	}
 	let third = one.div(Fixed::from_i64(3))?;
@@ -188,6 +188,17 @@ fn gamma(source: &mut impl ByteSource, alpha: Fixed) -> Result<Fixed, Error> {
 	}
 }
 
+/// Draw a Gamma variate with the given shape and rate, both in `[2^-20, 2^21)`.
+pub fn gamma(source: &mut impl ByteSource, shape: Fixed, rate: Fixed) -> Result<Fixed, Error> {
+	if !shape.is_valid() || !rate.is_valid() || shape.m() <= 0 || rate.m() <= 0 {
+		return Err(Error::InvalidArgument);
+	}
+	if !shape.exponent_in(-20, 20) || !rate.exponent_in(-20, 20) {
+		return Err(Error::Numeric);
+	}
+	gamma_unit(source, shape)?.div(rate)
+}
+
 /// Draw a beta variate with strictly positive `alpha` and beta parameter.
 pub fn beta(
 	source: &mut impl ByteSource,
@@ -201,8 +212,8 @@ pub fn beta(
 	if !alpha.exponent_in(-20, 20) || !beta_parameter.exponent_in(-20, 20) {
 		return Err(Error::Numeric);
 	}
-	let x = gamma(source, alpha)?;
-	let y = gamma(source, beta_parameter)?;
+	let x = gamma_unit(source, alpha)?;
+	let y = gamma_unit(source, beta_parameter)?;
 	x.div(x.add(y)?)
 }
 
@@ -376,5 +387,19 @@ mod tests {
 			(6_877_416_081_729_278_562, -2)
 		);
 		assert_eq!(source.position(), 24);
+
+		let mut source = crate::Drbg::new(&seed);
+		let half = Fixed::from_ratio(1, 2).unwrap();
+		let rate = Fixed::from_ratio(5, 2).unwrap();
+		assert_eq!(
+			gamma(&mut source, half, Fixed::ZERO),
+			Err(Error::InvalidArgument)
+		);
+		assert_eq!(source.position(), 0);
+		assert_eq!(
+			gamma(&mut source, half, rate).unwrap().parts(),
+			(4_707_126_315_324_751_407, -5)
+		);
+		assert_eq!(source.position(), 16);
 	}
 }

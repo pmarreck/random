@@ -15,6 +15,7 @@ inductive Kind
   | geometric
   | logNormal
   | beta
+  | gamma
 deriving BEq, Repr
 
 structure Samples where
@@ -191,6 +192,28 @@ private def beta (alpha beta : Value) (count : Nat) : Option Samples := do
     xMax := fromInt 1
   }
 
+private def gamma (shape rate : Value) (count : Nat) : Option Samples := do
+  if shape.m ≤ 0 ∨ rate.m ≤ 0 ∨ !exponentIn shape (-20) 20 ∨
+      !exponentIn rate (-20) 20 then none else pure ()
+  let root ← sqrt? shape
+  let spread := mul (fromInt 6) root
+  let start := sub shape spread
+  let minimum := if start.m < 0 then Value.zero else start
+  let maximum := add shape spread
+  let span := sub maximum minimum
+  let power := sub shape (fromInt 1)
+  let denominator := fromInt (Int.ofNat (count * 2))
+  let scores ← (List.range count).mapM fun i => do
+    let fraction := div (fromInt (Int.ofNat (2 * i + 1))) denominator
+    let t := add minimum (mul span fraction)
+    let log ← ln? t
+    pure (sub (mul power log) t)
+  let peak ← maximum? scores
+  let heights ← scores.mapM fun score => do
+    let value ← relative score peak
+    pure (height value)
+  pure { heights := heights.toArray, xMin := div minimum rate, xMax := div maximum rate }
+
 def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples := do
   if count < 2 ∨ maxSamples < count then none else pure ()
   match kind with
@@ -203,5 +226,6 @@ def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples :
       if second.m != 0 then none else geometric first count
   | .logNormal => logNormal first second count
   | .beta => beta first second count
+  | .gamma => gamma first second count
 
 end Randoml.Curve

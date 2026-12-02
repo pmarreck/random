@@ -19,6 +19,7 @@ pub enum Mode {
 	Geometric,
 	LogNormal,
 	Beta,
+	Gamma,
 }
 
 #[derive(Debug)]
@@ -57,6 +58,7 @@ pub struct Options {
 	pub probability: Option<(Fixed, String)>,
 	pub alpha: Option<(Fixed, String)>,
 	pub beta: Option<(Fixed, String)>,
+	pub shape: Option<(Fixed, String)>,
 }
 
 impl Options {
@@ -97,6 +99,7 @@ impl Options {
 			probability: None,
 			alpha: None,
 			beta: None,
+			shape: None,
 		}
 	}
 
@@ -250,20 +253,29 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 				let value = next(args, &mut index, &format!("{argument} requires a number"))?;
 				set_fixed(&mut options, argument, value)?;
 			}
-			"--beta" => {
-				options.select(Mode::Beta);
+			"--beta" | "--gamma" => {
+				options.select(if argument == "--gamma" {
+					Mode::Gamma
+				} else {
+					Mode::Beta
+				});
 				if let Some(candidate) = args.get(index + 1) {
 					let numeric = parse_fixed(candidate).is_some();
 					let range = parse_range(candidate).is_some();
 					if numeric || (!candidate.starts_with('-') && !range) {
 						index += 1;
-						set_beta(&mut options, candidate)?;
+						set_shape(&mut options, argument, candidate)?;
 					}
 				}
 			}
-			_ if argument.starts_with("--beta=") => {
-				options.select(Mode::Beta);
-				set_beta(&mut options, &argument[7..])?;
+			_ if argument.starts_with("--beta=") || argument.starts_with("--gamma=") => {
+				let (flag, value) = argument.split_once('=').unwrap();
+				options.select(if flag == "--gamma" {
+					Mode::Gamma
+				} else {
+					Mode::Beta
+				});
+				set_shape(&mut options, flag, value)?;
 			}
 			_ if argument.starts_with("--random-source=") => {
 				options.generation_seen = true;
@@ -423,8 +435,16 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 	if options.stddev.is_some() && !matches!(options.mode, Mode::Normal | Mode::LogNormal) {
 		return Err("--stddev is not used by the selected distribution".to_owned());
 	}
-	if options.rate.is_some() && options.mode != Mode::Exponential {
-		return Err("--rate requires --exponential".to_owned());
+	if options.rate.is_some() && !matches!(options.mode, Mode::Exponential | Mode::Gamma) {
+		return Err("--rate requires --exponential or --gamma".to_owned());
+	}
+	if options.mode == Mode::Gamma
+		&& [&options.shape, &options.rate].iter().any(|param| {
+			param
+				.as_ref()
+				.is_some_and(|(value, _)| !(-20..=20).contains(&value.e()))
+		}) {
+		return Err("Gamma shape and rate must be in [2^-20, 2^21)".to_owned());
 	}
 	if options.lambda.is_some() && options.mode != Mode::Poisson {
 		return Err("--lambda requires --poisson".to_owned());
@@ -600,15 +620,17 @@ fn set_fixed(options: &mut Options, name: &str, text: &str) -> Result<(), String
 	Ok(())
 }
 
-fn set_beta(options: &mut Options, text: &str) -> Result<(), String> {
-	if text.is_empty() {
-		return Err("--beta value must be a number".to_owned());
-	}
-	let value = parse_fixed(text).ok_or_else(|| "--beta value must be a number".to_owned())?;
+fn set_shape(options: &mut Options, flag: &str, text: &str) -> Result<(), String> {
+	let value = parse_fixed(text).ok_or_else(|| format!("{flag} value must be a number"))?;
 	if value.m() <= 0 {
-		return Err("--beta parameter must be positive".to_owned());
+		return Err(format!("{flag} parameter must be positive"));
 	}
-	options.beta = Some((value, text.to_owned()));
+	let target = if flag == "--gamma" {
+		&mut options.shape
+	} else {
+		&mut options.beta
+	};
+	*target = Some((value, text.to_owned()));
 	Ok(())
 }
 

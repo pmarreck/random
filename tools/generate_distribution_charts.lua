@@ -62,6 +62,13 @@ local charts = {
 		xmin = 0, xmax = 1,
 		value = function(x) return 6 * x * (1 - x) end,
 	},
+	{
+		key = "gamma",
+		title = "Gamma",
+		parameters = "Default shape=2, rate=1; use --gamma[=K] and --rate.",
+		xmin = 0, xmax = 2 + 6 * math.sqrt(2),
+		value = function(x) return x * math.exp(-x) end,
+	},
 }
 
 local function u32be(value)
@@ -441,7 +448,7 @@ local function c_source()
 	local enum_name = {
 		normal = "DIST_NORMAL", exponential = "DIST_EXPONENTIAL",
 		poisson = "DIST_POISSON", log_normal = "DIST_LOG_NORMAL", beta = "DIST_BETA",
-		geometric = "DIST_GEOMETRIC",
+		geometric = "DIST_GEOMETRIC", gamma = "DIST_GAMMA",
 	}
 	for _, chart in ipairs(charts) do
 		out[#out + 1] = "\t{"

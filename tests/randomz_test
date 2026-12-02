@@ -110,7 +110,7 @@ if [ -z "${RANDOMZ_SKIP_CHART_SOURCE_CONTROLS:-}" ]; then
 	fi
 	if command -v sixel2png >/dev/null 2>&1 && command -v magick >/dev/null 2>&1; then
 	echo "Checking Sixel charts through the independent libsixel decoder..."
-	for chart_name in normal exponential poisson log_normal beta; do
+	for chart_name in normal exponential poisson log_normal beta gamma; do
 		png="$tmp/$chart_name.png"
 		decoded="$tmp/$chart_name-sixel.png"
 		if ! env CHART_LIB="$root/lib" CHART_NAME="$chart_name" luajit -e \
@@ -212,7 +212,7 @@ compare_help() {
 	fi
 }
 
-for help_dist in --normalized --exponential --poisson --log-normal --beta --geometric; do
+for help_dist in --normalized --exponential --poisson --log-normal --beta --gamma --geometric; do
 	compare_help "UTF-8 $help_dist" utf8 utf8 "" "$help_dist" --help
 done
 compare_help "direct Kitty PNG" kitty kitty "" --help --normalized
@@ -366,6 +366,11 @@ compare_failure "empty exclusive range" 1...1
 compare_failure "range on beta" --beta 3 0..9
 compare_failure "range on custom normal" --normalized --mean 5 0..9
 compare_failure "nonpositive beta parameter" --beta=0
+compare_failure "range on Gamma" --gamma=3 0..9
+compare_failure "nonpositive Gamma shape" --gamma=0
+compare_failure "negative Gamma rate" --gamma --rate=-1
+compare_failure "too small Gamma shape" --gamma=0.00000001
+compare_failure "too large Gamma rate" --gamma --rate=3000000
 compare_failure "removed beta-param spelling" --beta-param 3
 compare_failure "unknown long option" --heop
 compare_failure "negative fractional precision" --exponential --precision -1
@@ -395,6 +400,10 @@ for seed in 0 1 42 "$max_seed"; do
 	compare_args "beta, seed=$seed" -d --seed "$seed" --beta 7.75 --alpha 2.5 -c 32
 	compare_args "beta alpha below one, seed=$seed" -d --seed "$seed" --beta 2 --alpha 0.5 -c 32
 	compare_args "beta both below one, seed=$seed" -d --seed "$seed" --beta 0.75 --alpha 0.5 -c 32
+	compare_args "Gamma shape below one, seed=$seed" -d --seed "$seed" --gamma 0.5 --rate=2.5 -c 32
+	compare_args "Gamma shape one, seed=$seed" -d --seed "$seed" --gamma 1 --rate=4 -c 32
+	compare_args "Gamma large draws, seed=$seed" -d --seed "$seed" --gamma=4 --rate=0.25 --truncate 8 -c 32
+	compare_args "Gamma binary, seed=$seed" -d --seed "$seed" --gamma=4 --rate=0.25 -b --hex -c 32
 	compare_args "ranged binary, seed=$seed" -d --seed "$seed" -b --hex -c 65 64-192
 	compare_args "normal binary, seed=$seed" -d --seed "$seed" -b --hex -n -c 65 0...256
 	compare_args "exponential binary, seed=$seed" -d --seed "$seed" -b --hex --exponential -c 65

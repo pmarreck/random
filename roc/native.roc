@@ -134,6 +134,7 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 			4 => Chart.Kind.LogNormal
 			5 => Chart.Kind.Beta
 			6 => Chart.Kind.Geometric
+			7 => Chart.Kind.Gamma
 			_ => return 1
 		}
 		if capacity < 2 or capacity > 4096 return 1
@@ -154,6 +155,7 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 		3 => integer!(Sampler.poisson(a))
 		4 => numeric!(Sampler.log_normal(a, b))
 		5 => numeric!(Sampler.beta(a, b))
+		28 => numeric!(Sampler.gamma_with_rate(a, b))
 		8 => {
 			prepared = match Geometric.new(a) {
 				Ok(value) => value

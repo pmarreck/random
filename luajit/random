@@ -2,7 +2,7 @@
 
 --[[
 Independent LuaJIT random-number oracle and CLI
-- Multiple distributions: uniform, normal, exponential, poisson, log-normal, beta
+- Multiple distributions: uniform, normal, exponential, poisson, log-normal, beta, gamma
 - True random from the OS CSPRNG (default) or deterministic BLAKE3 keyed XOF
 - Stdin operations: --choose, --shuffle, --weighted
 - Output formats: decimal, hex, base64, binary
@@ -431,6 +431,7 @@ local exponential_random = distributions.exponential
 local poisson_random = distributions.poisson
 local lognormal_random = distributions.log_normal
 local beta_random = distributions.beta
+local gamma_random = distributions.gamma_scaled
 
 -- ===== Invocation name detection =====
 local function get_invocation_name()
@@ -583,6 +584,7 @@ local view_titles = {
 	geometric = "Geometric (failures before success)",
 	log_normal = "Log-normal",
 	beta = "Beta",
+	gamma = "Gamma",
 }
 
 local function selected_distribution_key(options)
@@ -592,6 +594,7 @@ local function selected_distribution_key(options)
 	if options.geometric then return "geometric" end
 	if options.log_normal then return "log_normal" end
 	if options.beta then return "beta" end
+	if options.gamma then return "gamma" end
 	return nil
 end
 
@@ -620,6 +623,10 @@ local function distribution_view_spec(options)
 		return key, options.alpha or two, options.beta_param or two,
 			("Parameters: alpha=%s, beta=%s."):format(
 				options.alpha_text or "2", options.beta_param_text or "2")
+	elseif key == "gamma" then
+		return key, options.shape or two, options.rate or one,
+			("Parameters: shape=%s, rate=%s."):format(
+				options.shape_text or "2", options.rate_text or "1")
 	end
 end
 
@@ -663,11 +670,12 @@ local function help_distribution(invocation)
 		["-n"] = "normal", ["--normalized"] = "normal",
 		["--exponential"] = "exponential", ["--poisson"] = "poisson",
 		["--geometric"] = "geometric",
-		["--log-normal"] = "log_normal", ["--beta"] = "beta",
+		["--log-normal"] = "log_normal", ["--beta"] = "beta", ["--gamma"] = "gamma",
 	}
 	for _, value in ipairs(argv) do
 		local candidate = flag_to_distribution[value]
 		if not candidate and value:match("^%-%-beta=") then candidate = "beta" end
+		if not candidate and value:match("^%-%-gamma=") then candidate = "gamma" end
 		if candidate then
 			if selected and selected ~= candidate then return nil end
 			selected = candidate
@@ -723,6 +731,7 @@ local function print_help(invocation, distribution)
 	print("      --geometric     Failures before success; default probability 0.5")
 	print("      --log-normal    Log-normal distribution")
 	print("      --beta[=B]      Beta distribution; optional B replaces default beta 2")
+	print("      --gamma[=K]     Gamma distribution; default shape 2, rate 1")
 	print("")
 	print("Stdin operations:")
 	print("      --choose        Pick one random item from stdin")
@@ -750,7 +759,7 @@ local function print_help(invocation, distribution)
 	print("      --no-wait       Use nonblocking getrandom; fail if the pool is not ready")
 	print("      --mean M        Set mean for normal/log-normal; Poisson lambda alias")
 	print("      --stddev S      Set stddev for normal/log-normal")
-	print("      --rate R        Set exponential rate")
+	print("      --rate R        Set exponential or Gamma rate")
 	print("      --lambda L      Set Poisson lambda (clearer alias for --mean)")
 	print("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100")
 	print("      --alpha A       Set alpha for beta distribution")
@@ -876,7 +885,7 @@ local function apply_state(options, positionals)
 
 	local args = decoded.args
 	local args_allowed = {op=true, distribution=true, range=true, count=true,
-		mean=true, stddev=true, rate=true, lambda=true, alpha=true, beta=true, p=true,
+		mean=true, stddev=true, rate=true, lambda=true, alpha=true, beta=true, shape=true, p=true,
 		precision=true, binary=true, encoding=true, delim=true}
 	for key in pairs(args) do
 		if not args_allowed[key] then return nil, "unknown state args key: " .. tostring(key) end
@@ -892,7 +901,7 @@ local function apply_state(options, positionals)
 	end
 	if not cli_distribution and not cli_stdin_mode and args.distribution ~= nil then
 		options.normalized, options.exponential, options.poisson = false, false, false
-		options.log_normal, options.beta, options.geometric = false, false, false
+		options.log_normal, options.beta, options.gamma, options.geometric = false, false, false, false
 		if args.distribution == "uniform" then
 		elseif args.distribution == "normal" then options.normalized = true
 		elseif args.distribution == "exponential" then options.exponential = true
@@ -900,6 +909,7 @@ local function apply_state(options, positionals)
 		elseif args.distribution == "geometric" then options.geometric = true
 		elseif args.distribution == "log-normal" then options.log_normal = true
 		elseif args.distribution == "beta" then options.beta = true
+		elseif args.distribution == "gamma" then options.gamma = true
 		else return nil, "state distribution is unsupported" end
 	end
 
@@ -945,6 +955,7 @@ local function apply_state(options, positionals)
 		elseif options.poisson then fixed_relevant.mean, fixed_relevant.lambda = true, true
 		elseif options.geometric then fixed_relevant.p = true
 		elseif options.beta then fixed_relevant.alpha, fixed_relevant.beta = true, true
+		elseif options.gamma then fixed_relevant.shape, fixed_relevant.rate = true, true
 		end
 	end
 	if fixed_relevant.p and options.probability == nil and args.p ~= nil then
@@ -956,6 +967,7 @@ local function apply_state(options, positionals)
 		{"mean", "mean", "mean_text"}, {"stddev", "stddev", "stddev_text"},
 		{"rate", "rate", "rate_text"}, {"lambda", "lambda", "lambda_text"},
 		{"alpha", "alpha", "alpha_text"}, {"beta", "beta_param", "beta_param_text"},
+		{"shape", "shape", "shape_text"},
 	}) do
 		if fixed_relevant[fields[1]] and not inherit_fixed(fields[1], fields[2], fields[3]) then
 			return nil, "state " .. fields[1] .. " is invalid"
@@ -963,7 +975,7 @@ local function apply_state(options, positionals)
 	end
 	for _, fields in ipairs({
 		{"stddev", "stddev"}, {"rate", "rate"}, {"lambda", "lambda"},
-		{"alpha", "alpha"}, {"beta", "beta_param"},
+		{"alpha", "alpha"}, {"beta", "beta_param"}, {"shape", "shape"},
 	}) do
 		if options[fields[2]] ~= nil and options[fields[2]][1] <= 0 then
 			return nil, "state " .. fields[1] .. " must be positive"
@@ -1091,13 +1103,16 @@ local function parse_args()
 		elseif arg_val == "--log-normal" then
 			options.log_normal = true
 			options.distribution_cli = true
-		elseif arg_val == "--beta" or attached_option == "--beta" then
-			options.beta = true
+		elseif arg_val == "--beta" or attached_option == "--beta" or
+			arg_val == "--gamma" or attached_option == "--gamma" then
+			local is_gamma = arg_val == "--gamma" or attached_option == "--gamma"
+			local flag = is_gamma and "--gamma" or "--beta"
+			if is_gamma then options.gamma = true else options.beta = true end
 			options.distribution_cli = true
 			local value = attached_value
 			local bm, be
-			if attached_option == "--beta" and value == "" then
-				stderr_write("Error: --beta value must be a number\n")
+			if attached_option == flag and value == "" then
+				stderr_write("Error: " .. flag .. " value must be a number\n")
 				os.exit(1)
 			end
 			if not value and argv[i + 1] then
@@ -1112,15 +1127,16 @@ local function parse_args()
 			if value then
 				if not bm then bm, be = fx.parse(value) end
 				if not bm then
-					stderr_write("Error: --beta value must be a number\n")
+					stderr_write("Error: " .. flag .. " value must be a number\n")
 					os.exit(1)
 				end
 				if bm <= 0 then
-					stderr_write("Error: --beta parameter must be positive\n")
+					stderr_write("Error: " .. flag .. " parameter must be positive\n")
 					os.exit(1)
 				end
-				options.beta_param = { bm, be }
-				options.beta_param_text = value
+				local field = is_gamma and "shape" or "beta_param"
+				options[field] = { bm, be }
+				options[field .. "_text"] = value
 			end
 		elseif arg_val == "--binaryoutput" or arg_val == "-b" then
 			options.binary_output = true
@@ -1414,7 +1430,7 @@ local function parse_args()
 		os.exit(1)
 	end
 	if #positionals > 0 and (options.exponential or options.poisson or
-		options.log_normal or options.beta or options.geometric) then
+		options.log_normal or options.beta or options.gamma or options.geometric) then
 		stderr_write("Error: ranges do not apply to the selected distribution\n")
 		os.exit(1)
 	end
@@ -1459,6 +1475,7 @@ local function parse_args()
 	if options.geometric then dist_count = dist_count + 1 end
 	if options.log_normal then dist_count = dist_count + 1 end
 	if options.beta then dist_count = dist_count + 1 end
+	if options.gamma then dist_count = dist_count + 1 end
 	if options.chart_renderer_flag and not options.view then
 		stderr_write("Error: --kitty, --sixel, --utf8, and --utf8-graphics require --help or --view\n")
 		os.exit(1)
@@ -1514,9 +1531,17 @@ local function parse_args()
 		stderr_write("Error: --stddev is not used by the selected distribution\n")
 		os.exit(1)
 	end
-	if options.rate and not options.exponential then
-		stderr_write("Error: --rate requires --exponential\n")
+	if options.rate and not (options.exponential or options.gamma) then
+		stderr_write("Error: --rate requires --exponential or --gamma\n")
 		os.exit(1)
+	end
+	if options.gamma then
+		local se = options.shape and options.shape[2] or 1
+		local re = options.rate and options.rate[2] or 0
+		if se < -20 or se > 20 or re < -20 or re > 20 then
+			stderr_write("Error: Gamma shape and rate must be in [2^-20, 2^21)\n")
+			os.exit(1)
+		end
 	end
 	if options.probability and not options.geometric then
 		stderr_write("Error: --probability requires --geometric\n")
@@ -1610,10 +1635,11 @@ local function canonical_args_json(options, start_val, end_val, count)
 		(options.exponential and "exponential" or
 		(options.poisson and "poisson" or
 		(options.log_normal and "log-normal" or
-		(options.beta and "beta" or (options.geometric and "geometric" or "uniform")))))
+		(options.beta and "beta" or
+		(options.gamma and "gamma" or (options.geometric and "geometric" or "uniform"))))))
 	add_string("distribution", distribution)
 	local range_scaled = not (options.exponential or options.poisson or
-		options.log_normal or options.beta or options.geometric) and not
+		options.log_normal or options.beta or options.gamma or options.geometric) and not
 		(options.normalized and (options.mean or options.stddev))
 	if range_scaled then
 		add_string("range", exact_integer_text(start_val) .. ".." .. exact_integer_text(end_val))
@@ -1634,8 +1660,11 @@ local function canonical_args_json(options, start_val, end_val, count)
 	elseif options.beta then
 		add_string("alpha", options.alpha_text or "2")
 		add_string("beta", options.beta_param_text or "2")
+	elseif options.gamma then
+		add_string("shape", options.shape_text or "2")
+		add_string("rate", options.rate_text or "1")
 	end
-	if not options.binary_output and (options.exponential or options.log_normal or options.beta) then
+	if not options.binary_output and (options.exponential or options.log_normal or options.beta or options.gamma) then
 		add_string("precision", exact_integer_text(options.precision))
 	end
 	local encoding
@@ -1837,7 +1866,7 @@ local function main()
 		end
 	else
 		local range_scaled = not (options.exponential or options.poisson or
-			options.log_normal or options.beta or options.geometric) and not
+			options.log_normal or options.beta or options.gamma or options.geometric) and not
 			(options.normalized and (options.mean or options.stddev))
 		if options.start_val == nil and options.end_val == nil and range_scaled then
 			show_defaults_msg = true
@@ -1848,7 +1877,7 @@ local function main()
 	end
 
 	-- Validate range for integer distributions
-	if not (options.exponential or options.poisson or options.log_normal or options.beta or options.geometric) then
+	if not (options.exponential or options.poisson or options.log_normal or options.beta or options.gamma or options.geometric) then
 		if start_val > end_val then
 			stderr_write("Error: start value must be less than or equal to end value\n")
 			os.exit(1)
@@ -1878,7 +1907,7 @@ local function main()
 	local binary_ptr
 	local binary_length = 0
 	local has_distribution = options.normalized or options.exponential or
-		options.poisson or options.log_normal or options.beta or options.geometric
+		options.poisson or options.log_normal or options.beta or options.gamma or options.geometric
 	local direct_binary = options.binary_output and not has_distribution and
 		start_val == 0 and end_val == 255
 	local function stdout_failure(code)
@@ -1968,6 +1997,10 @@ local function main()
 			local bm, be = TWO_M, TWO_E
 			if options.beta_param then bm, be = options.beta_param[1], options.beta_param[2] end
 			value = { beta_random(am, ae, bm, be, uniform_func, next_word) }
+		elseif options.gamma then
+			local shape = options.shape or {TWO_M, TWO_E}
+			local rate = options.rate or {ONE_M, ONE_E}
+			value = { gamma_random(shape[1], shape[2], rate[1], rate[2], uniform_func, next_word) }
 		elseif options.normalized then
 			if options.mean or options.stddev then
 				-- Use custom mean/stddev, output as an int rounded to

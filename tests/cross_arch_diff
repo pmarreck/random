@@ -319,7 +319,7 @@ fi
 # in this session compared --normalized at 0..99, got "identical" on all three
 # legs, and had proven almost nothing. So: 512 contiguous raw BLAKE3 XOF bytes,
 # wide integer ranges (12+ significant digits through the u64 sampler), and the
-# distributions that actually print 18-digit fractions (exponential / log-normal / beta),
+# distributions that actually print 18-digit fractions (exponential, log-normal, beta, Gamma),
 # exercising ln, exp, pow, sqrt and tostring end to end.
 CLI_CASES=(
 	"-b -c 512"
@@ -330,6 +330,7 @@ CLI_CASES=(
 	"--exponential --rate 4 -c 200"
 	"--log-normal -c 200 --stddev 2"
 	"--beta 5 --alpha 2 -c 200"
+	"--gamma=0.5 --rate=2.5 -c 200"
 	"--poisson --mean 40 -c 200"
 	"--poisson --lambda 40 -c 200"
 	"--geometric --probability 0.25 -c 200"

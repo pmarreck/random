@@ -1222,6 +1222,9 @@
             export HOME="$TMPDIR"
             export PATH="$PWD/bin:$PATH"
             FAST=1 RANDOM_STATS_SKIP_TRUE=1 bash ./stats --all
+            ${pkgs.lib.optionalString (system == "x86_64-linux") ''
+              FAST=1 RANDOM_STATS_SKIP_TRUE=1 bash ./stats --cli ${randomBend}/bin/randomb
+            ''}
             touch $out
           '';
 

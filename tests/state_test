@@ -234,6 +234,8 @@ resume_case "geometric BLIP length continuation" hex 3 7 --geometric --probabili
 resume_case "certain geometric" text 4 11 --geometric --probability 1
 resume_case "log-normal" text 4 11 --log-normal --mean -0.25 --stddev 1.75
 resume_case "beta" text 4 11 --beta 0.75 --alpha 0.5
+resume_case "Gamma (fractional shape)" text 4 11 --gamma 0.5 --rate=2.5
+resume_case "Gamma (rejection and binary)" hex 4 11 --gamma --binaryoutput --hex
 resume_case "direct binary" hex 67 173 --binaryoutput --hex
 resume_case "sampled binary" hex 17 41 --binaryoutput --hex 64..192
 resume_case "exponential binary" hex 4 11 --binaryoutput --hex --exponential --rate 2.5
@@ -303,6 +305,9 @@ informational_rv_state=${reordered_state/\"rv\" : \"0.4.0\"/\"rv\" : \"999.0.0\"
 expected_override=$($lua_cli --state "$reordered_state" --exponential --rate 2 --count 2 2>/dev/null)
 beta_state=$(stderr_only "$lua_cli" -d --seed 42 --beta 0.75 --alpha 0.5 --count 2)
 expected_cross_distribution=$($lua_cli --state "$beta_state" --exponential --rate 2 --count 2 2>/dev/null)
+gamma_state=$(stderr_only "$lua_cli" --seed 42 --gamma=0.5 --rate=2.5 --count 4)
+gamma_cursor_state=${gamma_state/\"rate\":\"2.5\"/\"rate\":\"5\"}
+expected_gamma_override=$("$lua_cli" --state "$gamma_cursor_state" --count 2 2>/dev/null)
 for index in "${!clis[@]}"; do
 	cli="${clis[index]}"
 	label="${labels[index]}"
@@ -311,12 +316,15 @@ for index in "${!clis[@]}"; do
 	overridden=$($cli --state "$reordered_state" --exponential --rate 2 --count 2 2>/dev/null)
 	cross_distribution=$($cli --state "$beta_state" --exponential --rate 2 --count 2 2>/dev/null)
 	chosen_override=$(printf 'red\ngreen\nblue\n' | "$cli" --choose --state "$beta_state" 2>/dev/null)
-	checks=$((checks + 5))
+	gamma_override=$("$cli" --state "$gamma_state" --rate=5 --count 2 2>/dev/null)
+	checks=$((checks + 6))
 	[ "$actual" = "$expected_reordered" ] || fail "$label rejected or changed reordered state JSON"
 	[ "$informational_rv" = "$expected_reordered" ] || fail "$label treated informational rv as a compatibility gate"
 	[ "$overridden" = "$expected_override" ] || fail "$label did not give CLI arguments precedence over state args"
 	[ "$cross_distribution" = "$expected_cross_distribution" ] || fail "$label retained irrelevant parameters after a distribution override"
 	[ -n "$chosen_override" ] || fail "$label retained generation args after an stdin-operation override"
+	[ -n "$expected_gamma_override" ] && [ "$gamma_override" = "$expected_gamma_override" ] ||
+		fail "$label did not apply a rate override to the resumed Gamma distribution"
 	assert_error_json "$label duplicate state key" "$cli" --state '{"sv":3,"sv":3}'
 	assert_error_json "$label legacy schema" "$cli" --state '{"sv":1,"rv":"0.2.0","seed":"0x000000000000000000000000000000000000000000000000000000000000002a","next_pos":"0","args":{}}'
 	assert_error_json "$label legacy operation key" "$cli" --state '{"sv":3,"rv":"0.4.0","seed":"0x000000000000000000000000000000000000000000000000000000000000002a","next_pos":"0","args":{"operation":"choose"}}'

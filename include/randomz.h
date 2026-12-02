@@ -37,7 +37,8 @@ typedef enum randomz_distribution {
 	RANDOMZ_DISTRIBUTION_POISSON = 3,
 	RANDOMZ_DISTRIBUTION_LOG_NORMAL = 4,
 	RANDOMZ_DISTRIBUTION_BETA = 5,
-	RANDOMZ_DISTRIBUTION_GEOMETRIC = 6
+	RANDOMZ_DISTRIBUTION_GEOMETRIC = 6,
+	RANDOMZ_DISTRIBUTION_GAMMA = 7
 } randomz_distribution;
 
 /* Caller-owned, trivially serializable, and sensitive when secretly seeded.
@@ -136,11 +137,14 @@ int randomz_log_normal(randomz_fill_fn fill, void *context,
 	randomz_fixed mean, randomz_fixed stddev, randomz_fixed *out);
 int randomz_beta(randomz_fill_fn fill, void *context,
 	randomz_fixed alpha, randomz_fixed beta, randomz_fixed *out);
+/* Shape/rate parameterization; both parameters must be in [2^-20, 2^21). */
+int randomz_gamma(randomz_fill_fn fill, void *context,
+	randomz_fixed shape, randomz_fixed rate, randomz_fixed *out);
 
 /* Pure, entropy-free distribution curves for visualization. `first` and
  * `second` are mean/stddev (normal and log-normal), rate/zero
  * (exponential), lambda/zero (Poisson), probability/zero (geometric), or
- * alpha/beta (beta). Heights are
+ * alpha/beta (beta), or shape/rate (Gamma). Heights are
  * normalized to [0,65535]. Continuous curves write `capacity` samples;
  * Poisson writes one sample per integer when that fits, otherwise a
  * capacity-wide compressed curve. The caller supplies all storage. */

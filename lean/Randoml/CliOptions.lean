@@ -14,6 +14,7 @@ inductive Mode
   | geometric
   | logNormal
   | beta
+  | gamma
 deriving BEq, Repr
 
 inductive Operation
@@ -78,6 +79,7 @@ structure Options where
   probability : Option NamedFixed := none
   alpha : Option NamedFixed := none
   beta : Option NamedFixed := none
+  shape : Option NamedFixed := none
   view : Bool := false
   renderer : Option Chart.Renderer := none
   action : Option Action := none
@@ -244,10 +246,11 @@ def setFixed (options : Options) (name text : String) : Except String Options :=
       pure { options with alpha := some named }
   | _ => throw s!"unknown numeric option: {name}"
 
-def setBeta (options : Options) (text : String) : Except String Options := do
-  let value ← optionToExcept "--beta value must be a number" (Decimal.parse text)
-  if value.m ≤ 0 then throw "--beta parameter must be positive"
-  pure { options with beta := some { value, text } }
+def setShape (options : Options) (flag text : String) : Except String Options := do
+  let value ← optionToExcept s!"{flag} value must be a number" (Decimal.parse text)
+  if value.m ≤ 0 then throw s!"{flag} parameter must be positive"
+  if flag == "--gamma" then pure { options with shape := some { value, text } }
+  else pure { options with beta := some { value, text } }
 
 def setPrecision (options : Options) (name text : String) : Except String Options := do
   let value ← optionToExcept s!"{name} must be a whole number from 0 to 18"
@@ -296,8 +299,13 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
     throw "--mean is not used by the selected distribution"
   if options.stddev.isSome ∧ !(options.mode == .normal ∨ options.mode == .logNormal) then
     throw "--stddev is not used by the selected distribution"
-  if options.rate.isSome ∧ options.mode != .exponential then
-    throw "--rate requires --exponential"
+  if options.rate.isSome ∧ options.mode != .exponential ∧ options.mode != .gamma ∧
+      (options.state.isNone ∨ stateApplied) then
+    throw "--rate requires --exponential or --gamma"
+  if options.mode == .gamma then
+    for parameter in [options.shape, options.rate] do
+      if parameter.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
+        throw "Gamma shape and rate must be in [2^-20, 2^21)"
   if options.lambda.isSome ∧ options.mode != .poisson then
     throw "--lambda requires --poisson"
   if options.probability.isSome ∧ options.mode != .geometric ∧
@@ -431,18 +439,21 @@ def parse (arguments : Array ByteArray) : Except String Options := do
         let value ← requireText arguments[cursor + 1]!
         options ← setFixed options argument value
         nextIndex := cursor + 2
-    | "--beta" =>
-        options := selectMode options .beta
+    | "--beta" | "--gamma" =>
+        options := selectMode options (if argument == "--gamma" then .gamma else .beta)
         if cursor + 1 < arguments.size then
           if let some candidate := text? arguments[cursor + 1]! then
             if (Decimal.parse candidate).isSome ∨
                 (!candidate.startsWith "-" ∧ rangeRejected candidate) then
-              options ← setBeta options candidate
+              options ← setShape options argument candidate
               nextIndex := cursor + 2
     | _ =>
         if let some value := attached argument "--beta" then
           options := selectMode options .beta
-          options ← setBeta options value
+          options ← setShape options "--beta" value
+        else if let some value := attached argument "--gamma" then
+          options := selectMode options .gamma
+          options ← setShape options "--gamma" value
         else if let some value := attached argument "--count" then
           let parsed ← optionToExcept
             "--count must be a nonnegative whole number no larger than 2^53"

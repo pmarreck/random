@@ -9,7 +9,6 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Canonical cross-platform build architecture
 
-- [x] Add failing Bash conformance tests for selection, scopes, hostile inputs, ABI/profile isolation, publication rollback and concurrency; include them in ./test and verify a real canonical host build (commit db8bdac; done 2026-10-23 17:07 EDT).
 - [x] Migrate build/run/test helpers, packaging and documentation together, retain recoverable legacy products and report unexecuted foreign-platform checks without changing global shell configuration (commit db8bdac; done 2026-10-23 17:07 EDT).
 - [x] Make every CLI's one-line --about identify its actual PF and applicable ABI variant, ignoring conflicting runtime target variables for compiled outputs (commit db8bdac; done 2026-10-23 17:07 EDT).
 
@@ -27,7 +26,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Post-shipment distribution enhancements
 
-- [ ] Expose `--gamma`, reusing the Marsaglia-Tsang sampler already required by beta.
+- [x] Expose `--gamma` across all six backends, reusing the Marsaglia-Tsang sampler with no beta stream change; cover exact cursor parity, charts, analytic CDF checks and benchmarks (this change; done 2026-12-01 19:02 EST).
 - [ ] Add `--weibull` for lifetime and latency models.
 - [ ] Add `--pareto` and discrete `--zipf` for heavy-tailed values/frequencies.
 - [ ] Add discrete `--binomial` count distributions.
@@ -55,7 +54,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ### Distribution proofs and Lean
 
-- [ ] Prove production-linked distribution laws and explicit parameter-dependent deviation/failure bounds for uniform, normal, normalized integers, exponential, Poisson, log-normal, beta and geometric; preserve shared CLI acceptance and distinguish ideal-source assumptions from cross-language refinement (context: docs/plan_context/distribution_proofs.md).
+- [ ] Prove production-linked distribution laws and explicit parameter-dependent deviation/failure bounds for uniform, normal, normalized integers, exponential, Poisson, log-normal, beta, Gamma and geometric; preserve shared CLI acceptance and distinguish ideal-source assumptions from cross-language refinement (context: docs/plan_context/distribution_proofs.md).
 - [ ] Complete MAX-mantissa/general-multiplication Kani proofs and minimize non-reproducing SMT diagnostics (context: docs/reports/2026-09-30-kani-contracts.md).
 - [ ] Connect actual Lean `Blake3.xofAt`/`Drbg.fill` byte content to the abstract chunking theorem, beyond existing boundary differentials.
 - [ ] Unify remaining Lean deterministic/entropy samplers through a pure byte-source effect and separate interpreters; geometric already uses this boundary.

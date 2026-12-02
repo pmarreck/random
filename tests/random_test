@@ -1733,6 +1733,25 @@ verycommon:100"
 		(( fails++ ))
 	fi
 
+	# Frozen from the original LuaJIT beta kernel's Gamma draw, then divided
+	# by the requested rate. Do not regenerate these from a CLI under test.
+	(( tests++ ))
+	echo "Testing --gamma output, parameters and chart..."
+	local gamma gamma_default gamma_view gamma_state gamma_default_state
+	gamma=$(random --gamma=0.5 --rate 2.5 --seed 42 -c 4 2>/dev/null)
+	gamma_default=$(random --gamma --seed 42 -c 4 2>/dev/null)
+	gamma_view=$(random --gamma 0.5 --rate 2.5 --view --utf8 2>/dev/null)
+	gamma_state=$(random --gamma=0.5 --rate 2.5 --seed 42 -c 4 2>&1 >/dev/null)
+	gamma_default_state=$(random --gamma --seed 42 -c 4 2>&1 >/dev/null)
+	if [ "$gamma" != $'0.031896728607742394\n0.125418275863668764\n0.278790037833932777\n0.478654262604972157' ] ||
+	   [ "$gamma_default" != $'0.925718385544791954\n1.557262132071149620\n1.908124099479606624\n2.067869950082311758' ] ||
+	   [[ "$gamma_view" != *'Distribution: Gamma'*'Parameters: shape=0.5, rate=2.5.'* ]] ||
+	   [[ "$gamma_state" != *'"next_pos":"64","args":{"distribution":"gamma","count":"4","shape":"0.5","rate":"2.5"'* ]] ||
+	   [[ "$gamma_default_state" != *'"next_pos":"60","args":{"distribution":"gamma","count":"4","shape":"2","rate":"1"'* ]]; then
+		echo "✗ Gamma seeded values, defaults, or chart diverged" >&2
+		(( fails++ ))
+	fi
+
 	# Test 44: Multiple distributions error
 	(( tests++ ))
 	echo "Testing multiple distributions error..."
@@ -1802,7 +1821,7 @@ verycommon:100"
 		(( fails++ ))
 	fi
 	local ranged_dist
-	for ranged_dist in --exponential --poisson --log-normal --beta; do
+	for ranged_dist in --exponential --poisson --log-normal --beta --gamma; do
 		if random "$ranged_dist" 0..9 >/dev/null 2>&1; then
 			echo "✗ $ranged_dist silently accepted an inapplicable range"
 			(( fails++ ))

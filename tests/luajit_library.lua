@@ -7,8 +7,8 @@ if arg[1] == "--samples" or arg[1] == "--samples-pos" then
 	local rng = drbg.new(seed)
 	local emit = arg[1] == "--samples-pos" and function() end or print
 	local op = arg[2]
-	local p = {fx.from_int(tonumber(arg[3]))}
-	local q = arg[4] and {fx.from_int(tonumber(arg[4]))} or nil
+	local p = {fx.parse(arg[3])}
+	local q = arg[4] and {fx.parse(arg[4])} or nil
 	for _ = 1, 8 do
 		if op == "range" or op == "normal_int" then
 			emit(string.format("%.0f", rng[op](rng, tonumber(arg[3]), tonumber(arg[4]))))
@@ -91,12 +91,15 @@ end
 assert(bounds:range(7, 7) == 7 and bounds:position() == 0)
 local one_m, one_e = fx.from_int(1)
 local two_m, two_e = fx.from_int(2)
+local half_m, half_e = fx.parse("0.5")
+local rate_m, rate_e = fx.parse("2.5")
 -- Independently frozen Ziggurat vectors pin full mantissas, not CLI rounding.
 for _, vector in ipairs({
 	{"normal", {0LL, 0, one_m, one_e}, -6358178992748390005LL, -1, 8},
 	{"exponential", {one_m, one_e}, 8143522549336293876LL, -1, 4},
 	{"log_normal", {0LL, 0, one_m, one_e}, 4629206882204335086LL, -1, 8},
 	{"beta", {two_m, two_e, two_m, two_e}, 6877416081729278562LL, -2, 24},
+	{"gamma", {half_m, half_e, rate_m, rate_e}, 4707126315324751407LL, -5, 16},
 }) do
 	local rng = drbg.new(seed)
 	local vm, ve = rng[vector[1]](rng, unpack(vector[2]))
@@ -116,6 +119,8 @@ for _, invalid_call in ipairs({
 	function() bounds:log_normal(0LL, 0, one_m, 24) end,
 	function() bounds:beta(one_m, -21, one_m, one_e) end,
 	function() bounds:beta(one_m, one_e, one_m, 21) end,
+	function() bounds:gamma(one_m, -21, one_m, one_e) end,
+	function() bounds:gamma(one_m, one_e, 0LL, 0) end,
 }) do
 	rejects(invalid_call)
 	assert(bounds:position() == 0)
@@ -124,7 +129,7 @@ local caller_state = a:state()
 local original_key, original_pos = caller_state.key, caller_state.position
 drbg.from_state(caller_state):bytes(1)
 assert(caller_state.key == original_key and caller_state.position == original_pos)
-for _, field in ipairs({"bytes", "u32", "u64", "range", "uniform", "uniform_number", "normal_int", "normal", "exponential", "poisson", "log_normal", "beta"}) do
+for _, field in ipairs({"bytes", "u32", "u64", "range", "uniform", "uniform_number", "normal_int", "normal", "exponential", "poisson", "log_normal", "beta", "gamma"}) do
 	assert(type(a[field]) == "function", field)
 end
 print("LuaJIT library unit contracts passed")

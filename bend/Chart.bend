@@ -269,6 +269,37 @@ def beta(alpha: Fixed.Fixed, beta_shape: Fixed.Fixed, +count: Nat) -> Result<&2,
 		rel : List<&2, U32> <- normalized(values, largest)
 		return Chart{rel, Fixed.zero(), Fixed.one(), False{}}
 
+def gamma_scores(fuel: Nat, +index: Nat, +count: Nat, +lower: Fixed.Fixed, +span: Fixed.Fixed, +power: Fixed.Fixed) -> Result<&2, &2, U32, List<&2, Fixed.Fixed>>:
+	match fuel:
+		case 0n:
+			Done{Nil{}}
+		case 1n+p:
+			do Result<&2, &2, U32, List<&2, Fixed.Fixed>>:
+				part : Fixed.Fixed <- ratio(Nat.add(Nat.mul(2n, index), 1n), Nat.mul(2n, count))
+				step : Fixed.Fixed <- Fixed.mul(span, part)
+				+t : Fixed.Fixed <- Fixed.add(lower, step)
+				log : Fixed.Fixed <- Fixed.ln(t)
+				scaled : Fixed.Fixed <- Fixed.mul(power, log)
+				value : Fixed.Fixed <- Fixed.sub(scaled, t)
+				rest : List<&2, Fixed.Fixed> <- gamma_scores(p, Nat.add(index, 1n), count, lower, span, power)
+				return Con{value, rest}
+
+def gamma(+shape: Fixed.Fixed, +rate: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		root : Fixed.Fixed <- Fixed.sqrt(shape)
+		+spread : Fixed.Fixed <- Fixed.mul(Fixed.small(6), root)
+		+start : Fixed.Fixed <- Fixed.sub(shape, spread)
+		+lower : Fixed.Fixed = Fixed.branch(Fixed.Fixed, Fixed.is_negative(start), u => Fixed.zero(), u => start)
+		+upper : Fixed.Fixed <- Fixed.add(shape, spread)
+		span : Fixed.Fixed <- Fixed.sub(upper, lower)
+		power : Fixed.Fixed <- Fixed.sub(shape, Fixed.one())
+		+values : List<&2, Fixed.Fixed> <- gamma_scores(count, 0n, count, lower, span, power)
+		largest : Fixed.Fixed <- maximum(values)
+		rel : List<&2, U32> <- normalized(values, largest)
+		minimum : Fixed.Fixed <- Fixed.div(lower, rate)
+		maximum : Fixed.Fixed <- Fixed.div(upper, rate)
+		return Chart{rel, minimum, maximum, False{}}
+
 def positive(+value: Fixed.Fixed) -> Bool:
 	Bool.not(Fixed.is_negative(value)) && Bool.not(Fixed.is_zero(value))
 
@@ -296,11 +327,20 @@ def beta_checked(+a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2
 			beta(a, b, count)
 	))
 
+def gamma_checked(+a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
+	Count.guard(Chart, positive(a) && positive(b), u => (
+		do Result<&2, &2, U32, Chart>:
+			va : Unit <- valid_parameter(a, 4294967276, 20, True{})
+			vb : Unit <- valid_parameter(b, 4294967276, 20, True{})
+			gamma(a, b, count)
+	))
+
 def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
 	Count.guard(Chart, Fixed.valid(a) && Fixed.valid(b) && Nat.is_ge(count, 2n) && Nat.is_le(count, 4096n), u =>
 		Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 1), u => normal_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 4), u => log_normal_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 5), u => beta_checked(a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 7), u => gamma_checked(a, b, count),
 		u => Count.guard(Chart, Fixed.is_zero(b), u =>
 			Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 2), u => (
 				do Result<&2, &2, U32, Chart>:
@@ -314,4 +354,4 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 				do Result<&2, &2, U32, Chart>:
 					prepared : Geometric.Prepared <- Geometric.prepare(a)
 					geometric(a, count)
-			), u => Fail{1}))))))))
+			), u => Fail{1})))))))))

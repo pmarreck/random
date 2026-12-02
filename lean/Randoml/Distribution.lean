@@ -101,6 +101,21 @@ def BetaParameters.create (alpha beta : Value) : Option BetaParameters := do
     else none
   else none
 
+structure GammaParameters where
+  shape : Positive
+  rate : Positive
+  shapeExponent : (-20 : Int) ≤ shape.value.e ∧ shape.value.e ≤ 20
+  rateExponent : (-20 : Int) ≤ rate.value.e ∧ rate.value.e ≤ 20
+
+def GammaParameters.create (shape rate : Value) : Option GammaParameters := do
+  let shape ← Positive.ofValue? shape
+  let rate ← Positive.ofValue? rate
+  if hs : (-20 : Int) ≤ shape.value.e ∧ shape.value.e ≤ 20 then
+    if hr : (-20 : Int) ≤ rate.value.e ∧ rate.value.e ≤ 20 then
+      some { shape, rate, shapeExponent := hs, rateExponent := hr }
+    else none
+  else none
+
 def uniform (state : Drbg) : Option (Canonical × Drbg) := do
   let (draw, next) ← state.nextU32
   let value := div (fromInt (Int.ofNat draw.toNat)) (fromInt 0x100000000)
@@ -177,13 +192,13 @@ def logNormal (state : Drbg)
   let canonical ← Canonical.ofValue? value
   pure (canonical, state)
 
-private def gamma : Nat → Drbg → Value → Option (Canonical × Drbg)
+private def gammaUnit : Nat → Drbg → Value → Option (Canonical × Drbg)
   | 0, _, _ => none
   | fuel + 1, state, alpha => do
       let one := fromInt 1
       if compare alpha one < 0 then
         let (u, state) ← nonzeroUniform state
-        let recursive ← gamma fuel state (add one alpha)
+        let recursive ← gammaUnit fuel state (add one alpha)
         let exponent := div one alpha
         let powered ← pow? u.value exponent
         let canonical ← Canonical.ofValue? (mul recursive.1.value powered)
@@ -197,7 +212,7 @@ private def gamma : Nat → Drbg → Value → Option (Canonical × Drbg)
         let (x, state) ← normal state normalParameters
         let v := add one (mul scale x.value)
         if v.m ≤ 0 then
-          gamma fuel state alpha
+          gammaUnit fuel state alpha
         else
           let v3 := mul (mul v v) v
           let (u, state) ← uniform state
@@ -209,7 +224,7 @@ private def gamma : Nat → Drbg → Value → Option (Canonical × Drbg)
             let canonical ← Canonical.ofValue? (mul d v3)
             pure (canonical, state)
           else if u.value.m = 0 then
-            gamma fuel state alpha
+            gammaUnit fuel state alpha
           else
             let logarithm ← ln? u.value
             let halfX2 := mul (div one (fromInt 2)) x2
@@ -220,12 +235,18 @@ private def gamma : Nat → Drbg → Value → Option (Canonical × Drbg)
               let canonical ← Canonical.ofValue? (mul d v3)
               pure (canonical, state)
             else
-              gamma fuel state alpha
+              gammaUnit fuel state alpha
+
+def gamma (state : Drbg) (parameters : GammaParameters) : Option (Canonical × Drbg) := do
+  let fuel := (maxExactPosition - state.position) / 4 + 1
+  let (unit, state) ← gammaUnit fuel state parameters.shape.value
+  let canonical ← Canonical.ofValue? (div unit.value parameters.rate.value)
+  pure (canonical, state)
 
 def beta (state : Drbg) (parameters : BetaParameters) : Option (Canonical × Drbg) := do
   let fuel := (maxExactPosition - state.position) / 4 + 1
-  let (x, state) ← gamma fuel state parameters.alpha.value
-  let (y, state) ← gamma fuel state parameters.beta.value
+  let (x, state) ← gammaUnit fuel state parameters.alpha.value
+  let (y, state) ← gammaUnit fuel state parameters.beta.value
   let canonical ← Canonical.ofValue? (div x.value (add x.value y.value))
   pure (canonical, state)
 

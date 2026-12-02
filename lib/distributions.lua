@@ -183,6 +183,14 @@ local function beta_random(alpha_m, alpha_e, beta_m, beta_e, uniform_func, next_
 	return fx.div(xm, xe, sm, se)
 end
 
+-- Rate parameterization: draw exactly the unit-rate variate used by beta,
+-- then scale once. Do not substitute an exponential draw when shape is 1.
+local function gamma_scaled(sm, se, rm, re, uniform_func, next_word)
+	assert(sm > 0 and rm > 0 and se >= -20 and se <= 20 and re >= -20 and re <= 20,
+		"gamma parameters are outside the supported domain")
+	local m, e = gamma_random(sm, se, uniform_func, next_word)
+	return fx.div(m, e, rm, re)
+end
 
 return {
 	round_to_int = round_to_int,
@@ -192,5 +200,6 @@ return {
 	poisson = poisson_random,
 	log_normal = lognormal_random,
 	gamma = gamma_random,
+	gamma_scaled = gamma_scaled,
 	beta = beta_random,
 }

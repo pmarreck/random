@@ -9,6 +9,7 @@ _Static_assert(RANDOMZ_OK == 0, "status ABI drift");
 _Static_assert(RANDOMZ_NUMERIC_ERROR == 5, "status ABI drift");
 _Static_assert(RANDOMZ_DISTRIBUTION_NORMAL == 1, "distribution ABI drift");
 _Static_assert(RANDOMZ_DISTRIBUTION_BETA == 5, "distribution ABI drift");
+_Static_assert(RANDOMZ_DISTRIBUTION_GAMMA == 7, "distribution ABI drift");
 _Static_assert(sizeof(randomz_fixed) == 16, "randomz_fixed ABI drift");
 _Static_assert(offsetof(randomz_fixed, m) == 0, "randomz_fixed.m ABI drift");
 _Static_assert(offsetof(randomz_fixed, e) == 8, "randomz_fixed.e ABI drift");
@@ -171,6 +172,17 @@ int main(void)
 	CHECK(randomz_beta(drbg_fill, &state, two, three, &sampled) == RANDOMZ_OK);
 	CHECK(randomz_normal(drbg_fill, &state, zero, zero, &sampled) == RANDOMZ_INVALID_ARGUMENT);
 	CHECK(randomz_uniform(failed_fill, NULL, &sampled) == RANDOMZ_ENTROPY_ERROR);
+
+	randomz_fixed half = {INT64_C(4611686018427387904), -1};
+	randomz_fixed gamma_rate = {INT64_C(5764607523034234880), 1};
+	randomz_fixed too_small = {INT64_C(4611686018427387904), -21};
+	CHECK(randomz_drbg_init(&state, seed) == RANDOMZ_OK);
+	sampled = three;
+	CHECK(randomz_gamma(drbg_fill, &state, half, zero, &sampled) == RANDOMZ_INVALID_ARGUMENT);
+	CHECK(randomz_gamma(drbg_fill, &state, too_small, one, &sampled) == RANDOMZ_NUMERIC_ERROR);
+	CHECK(state.position == 0 && sampled.m == three.m && sampled.e == three.e);
+	CHECK(randomz_gamma(drbg_fill, &state, half, gamma_rate, &sampled) == RANDOMZ_OK);
+	CHECK(state.position == 16 && sampled.m == INT64_C(4707126315324751407) && sampled.e == -5);
 
 	puts("randomz C ABI conformance PASSED: layout + every public symbol");
 	return 0;

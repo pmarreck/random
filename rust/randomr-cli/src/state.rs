@@ -71,7 +71,8 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				| "mean" | "stddev"
 				| "rate" | "lambda"
 				| "p" | "alpha"
-				| "beta" | "precision"
+				| "beta" | "shape"
+				| "precision"
 				| "binary" | "encoding"
 				| "delim"
 		) {
@@ -99,6 +100,7 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				"geometric" => Mode::Geometric,
 				"log-normal" => Mode::LogNormal,
 				"beta" => Mode::Beta,
+				"gamma" => Mode::Gamma,
 				_ => return Err("state distribution is unsupported".to_owned()),
 			};
 			options.mode_count = usize::from(options.mode != Mode::Uniform);
@@ -187,6 +189,10 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				inherit_fixed(&mut options.alpha, &mut args, "alpha")?;
 				inherit_fixed(&mut options.beta, &mut args, "beta")?;
 			}
+			Mode::Gamma => {
+				inherit_fixed(&mut options.shape, &mut args, "shape")?;
+				inherit_fixed(&mut options.rate, &mut args, "rate")?;
+			}
 			Mode::Uniform => {}
 		}
 	}
@@ -196,6 +202,7 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 		("lambda", options.lambda.as_ref()),
 		("alpha", options.alpha.as_ref()),
 		("beta", options.beta.as_ref()),
+		("shape", options.shape.as_ref()),
 	] {
 		if value.is_some_and(|value| value.0.m() <= 0) {
 			return Err(format!("state {key} must be positive"));
