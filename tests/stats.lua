@@ -408,6 +408,57 @@ local function evaluate_weibull(values, shape, scale, quiet)
   return failures == before
 end
 
+local function evaluate_pareto(values, shape, scale, quiet)
+  local before, n, support = failures, #values, true
+  if n == 0 then return false end
+  for _, value in ipairs(values) do
+    support = support and value >= scale and value < math.huge
+  end
+  check(support, "Pareto support", "non-finite output or value below scale", quiet)
+  local max_z = 0
+  for _, survival in ipairs({0.95, 0.8, 0.5, 0.25, 0.10, 0.05, 0.01}) do
+    local x, observed = scale * survival ^ (-1 / shape), 0
+    for _, value in ipairs(values) do
+      if value > x then observed = observed + 1 end
+    end
+    max_z = math.max(max_z, math.abs(observed - n*survival) / math.sqrt(n*survival*(1-survival)))
+  end
+  check(max_z <= 6, "Pareto analytic survival", string.format("max |z|=%.3f", max_z), quiet)
+  if not quiet then
+    print(string.format("  Pareto(%g,%g)  n=%d  max survival |z|=%.3f  %s",
+      shape, scale, n, max_z, failures == before and "PASS" or "FAIL"))
+  end
+  return failures == before
+end
+
+local function evaluate_zipf(values, shape, ranks, quiet)
+  local before, n, support = failures, #values, true
+  if n == 0 then return false end
+  local histogram, weight_sum = {}, 0
+  for rank = 1, ranks do weight_sum = weight_sum + rank ^ (-shape) end
+  for _, value in ipairs(values) do
+    if value >= 1 and value <= ranks and value == math.floor(value) then
+      histogram[value] = (histogram[value] or 0) + 1
+    else support = false end
+  end
+  check(support, "finite Zipf support", "output must be a whole rank from 1 through N", quiet)
+  local known_mass, cumulative, max_z = 0, 0, 0
+  for rank = 1, ranks - 1 do
+    known_mass = known_mass + rank ^ (-shape)
+    cumulative = cumulative + (histogram[rank] or 0)
+    local p = known_mass / weight_sum
+    if n * math.min(p, 1 - p) >= 20 then
+      max_z = math.max(max_z, math.abs(cumulative - n*p) / math.sqrt(n*p*(1-p)))
+    end
+  end
+  check(max_z <= 6, "finite Zipf analytic CDF", string.format("max |z|=%.3f", max_z), quiet)
+  if not quiet then
+    print(string.format("  Zipf(%g,%d)  n=%d  max CDF |z|=%.3f  %s",
+      shape, ranks, n, max_z, failures == before and "PASS" or "FAIL"))
+  end
+  return failures == before
+end
+
 -- This oracle uses the ideal PMF/survival law, not the block sampler's math.
 local function evaluate_geometric(values, p, quiet)
   local mean, variance = moments(values)
@@ -511,6 +562,16 @@ for index, pair in ipairs({{2, 3}, {0.5, 1.25}}) do
   evaluate_weibull(read_numbers(string.format(
     "--seed %d --weibull=%g --scale=%g --count %d", 81012 + index, shape, scale, sample_count)), shape, scale, false)
 end
+for index, pair in ipairs({{2, 3}, {1.125, 0.5}}) do
+  local shape, scale = pair[1], pair[2]
+  evaluate_pareto(read_numbers(string.format(
+    "--seed %d --pareto=%g --scale=%g --count %d", 81014 + index, shape, scale, sample_count)), shape, scale, false)
+end
+for index, pair in ipairs({{1, 59}, {1.75, 997}}) do
+  local shape, ranks = pair[1], pair[2]
+  evaluate_zipf(read_numbers(string.format(
+    "--seed %d --zipf=%g --ranks=%d --count %d", 81016 + index, shape, ranks, sample_count)), shape, ranks, false)
+end
 for index, p in ipairs({0.25,0.5}) do
   evaluate_geometric(read_numbers(string.format(
     "--seed %d --geometric --probability %s --count %d", 81007+index,p,sample_count)), p, false)
@@ -533,6 +594,7 @@ failures = before
 local constant_uniform, constant_normal, constant_exp, constant_poisson = {}, {}, {}, {}
 local constant_lognormal, constant_beta = {}, {}
 local constant_geometric, constant_gamma, constant_weibull = {}, {}, {}
+local constant_pareto, constant_zipf = {}, {}
 for i = 1, 5000 do
   constant_uniform[i] = 0
   constant_normal[i] = 5
@@ -543,6 +605,8 @@ for i = 1, 5000 do
   constant_geometric[i] = 3
   constant_gamma[i] = 2 / 0.75
   constant_weibull[i] = 3 * math.sqrt(math.pi) / 2
+  constant_pareto[i] = 6
+  constant_zipf[i] = 12
 end
 before = failures; expect_rejected(evaluate_uniform(constant_uniform, true)); failures = before
 before = failures; expect_rejected(evaluate_rounded_normal(constant_normal, true)); failures = before
@@ -554,11 +618,13 @@ before = failures; expect_rejected(evaluate_beta(constant_beta, 2, 5, "constant 
 before = failures; expect_rejected(evaluate_geometric(constant_geometric, 0.25, true)); failures = before
 before = failures; expect_rejected(evaluate_gamma(constant_gamma, 2, 0.75, true)); failures = before
 before = failures; expect_rejected(evaluate_weibull(constant_weibull, 2, 3, true)); failures = before
-checks = control_checks_before + 10
+before = failures; expect_rejected(evaluate_pareto(constant_pareto, 2, 3, true)); failures = before
+before = failures; expect_rejected(evaluate_zipf(constant_zipf, 1, 59, true)); failures = before
+checks = control_checks_before + 12
 failures = controls_before
 check(control_failures == 0, "known-bad sensitivity controls",
-  string.format("%d/10 bad generators escaped", control_failures))
-print(string.format("  %-18s all-zero raw + nine constant-shaped distributions rejected  %s",
+  string.format("%d/12 bad generators escaped", control_failures))
+print(string.format("  %-18s all-zero raw + eleven constant-shaped distributions rejected  %s",
   "sensitivity", control_failures == 0 and "PASS" or "FAIL"))
 
 if failures > 0 then

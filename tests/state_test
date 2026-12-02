@@ -237,6 +237,9 @@ resume_case "beta" text 4 11 --beta 0.75 --alpha 0.5
 resume_case "Gamma (fractional shape)" text 4 11 --gamma 0.5 --rate=2.5
 resume_case "Gamma (rejection and binary)" hex 4 11 --gamma --binaryoutput --hex
 resume_case "Weibull (fractional shape)" text 4 11 --weibull=0.5 --scale=2.5
+resume_case "Pareto (fractional shape)" text 4 11 --pareto=1.125 --scale=3
+resume_case "Zipf (padded block rejection)" text 4 11 --zipf=0.875 --ranks=1048576
+resume_case "Zipf (encoded sampled ranks)" hex 4 11 --zipf=1.5 --ranks=59 --binaryoutput --hex
 resume_case "direct binary" hex 67 173 --binaryoutput --hex
 resume_case "sampled binary" hex 17 41 --binaryoutput --hex 64..192
 resume_case "exponential binary" hex 4 11 --binaryoutput --hex --exponential --rate 2.5

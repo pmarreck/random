@@ -314,7 +314,7 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
   stringArray root "notices"
   stringArray root "warnings"
   allowedKeys args #["op", "distribution", "range", "count", "mean", "stddev",
-    "rate", "scale", "lambda", "p", "alpha", "beta", "shape", "precision", "binary", "encoding", "delim"]
+    "rate", "scale", "lambda", "p", "alpha", "beta", "shape", "ranks", "precision", "binary", "encoding", "delim"]
     "unknown state args key: "
 
   let cliStdin := initial.operationCount > 0
@@ -340,6 +340,8 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         | "beta" => pure Mode.beta
         | "gamma" => pure Mode.gamma
         | "weibull" => pure Mode.weibull
+        | "pareto" => pure Mode.pareto
+        | "zipf" => pure Mode.zipf
         | _ => throw "state distribution is unsupported"
       options := { options with mode, modeCount := if mode == .uniform then 0 else 1 }
 
@@ -401,10 +403,17 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         let shape ← inheritFixed options.shape args "shape"
         let rate ← inheritFixed options.rate args "rate"
         options := { options with shape, rate }
-    | .weibull =>
+    | .weibull | .pareto =>
         let shape ← inheritFixed options.shape args "shape"
         let scale ← inheritFixed options.scale args "scale"
         options := { options with shape, scale }
+    | .zipf =>
+        let shape ← inheritFixed options.shape args "shape"
+        options := { options with shape }
+        if options.ranks.isNone then
+          if let some text ← optionalString args "ranks" then
+            let ranks ← optionToExcept "state ranks are invalid" (parseRanks text)
+            options := { options with ranks := some ranks }
     | .uniform => pure ()
   for entry in [("stddev", options.stddev), ("rate", options.rate), ("scale", options.scale),
       ("lambda", options.lambda), ("alpha", options.alpha), ("beta", options.beta),

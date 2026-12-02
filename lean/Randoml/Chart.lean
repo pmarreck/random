@@ -98,7 +98,7 @@ def drawLine (canvas : Array UInt8) (width height : Nat)
 
 def model (spec : Spec) (capacity : Nat) : Option Model := do
   let curve ← Curve.sample spec.kind spec.first spec.second capacity
-  let discrete := spec.kind == .poisson ∧
+  let discrete := (spec.kind == .poisson ∨ spec.kind == .zipf) ∧
     (toIntTrunc curve.xMax - toIntTrunc curve.xMin).toNat < capacity
   pure { spec, curve, discrete }
 
@@ -131,7 +131,7 @@ def axisLegend (geometry : Model) : Option String := do
   let b ← axisUnits high scale
   let factor := if scale = 0 then "" else s!"; multiply x labels by 2^{scale}"
   let kind := match geometry.spec.kind with
-    | .poisson | .geometric => "mass"
+    | .poisson | .geometric | .zipf => "mass"
     | _ => "density"
   pure (s!"Horizontal axis: {tickLabel (4 * a)} to {tickLabel (4 * b)} " ++
     s!"(ticks: {tickLabel (3 * a + b)}, {tickLabel (2 * a + 2 * b)}, {tickLabel (a + 3 * b)}){factor}.\n" ++

@@ -421,6 +421,9 @@ int randomb_gamma(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_f
 int randomb_weibull(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_fixed b, randomb_fixed *out) {
 	return rb_numeric(fill, source, 7, a, b, out, NULL);
 }
+int randomb_pareto(randomb_fill_fn fill, void *source, randomb_fixed a, randomb_fixed b, randomb_fixed *out) {
+	return rb_numeric(fill, source, 8, a, b, out, NULL);
+}
 
 static int rb_integer(randomb_fill_fn fill, void *source, u32 op, int64_t first, int64_t last, int64_t *out) {
 	if (!fill || !out) return RANDOMB_INVALID_ARGUMENT;
@@ -588,6 +591,34 @@ static Term rb_weights(const int64_t *weights, size_t count) {
 		list = rb_node(CID_CON, pair, 2);
 	}
 	return list;
+}
+
+int randomb_zipf_prepare(randomb_fixed shape, uint32_t ranks, randomb_zipf_plan *out) {
+	if (!out) return RANDOMB_INVALID_ARGUMENT;
+	int status = rb_begin(); if (status) return status;
+	randomb_zipf_plan plan = {.shape = shape, .ranks = ranks};
+	uint64_t m = (uint64_t)shape.m;
+	Term fields[] = {m >> 32, (uint32_t)m, (uint32_t)shape.e, ranks};
+	rb_reply reply = {.integers = plan.ends, .capacity = 21};
+	status = rb_plain(CID_ZIPFPREPARE, fields, 4, &reply);
+	if (!status) {
+		rb_require(reply.kind == CID_INDICESOUT);
+		plan.count = (uint32_t)reply.written;
+		*out = plan;
+	}
+	rb_unlock(); return status;
+}
+
+int randomb_zipf(randomb_fill_fn fill, void *source, const randomb_zipf_plan *plan, int64_t *out) {
+	if (!fill || !plan || !out || plan->count > 21) return RANDOMB_INVALID_ARGUMENT;
+	int status = rb_begin(); if (status) return status;
+	uint64_t m = (uint64_t)plan->shape.m;
+	Term fields[] = {m >> 32, (uint32_t)m, (uint32_t)plan->shape.e, plan->ranks,
+		rb_weights(plan->ends, plan->count)};
+	rb_reply reply = {0};
+	status = rb_call(rb_node(CID_ZIPFDRAW, fields, 5), fill, source, &reply);
+	if (!status) { rb_require(reply.kind == CID_INTEGEROUT); memcpy(out, &reply.integer, sizeof *out); }
+	rb_unlock(); return status;
 }
 static int rb_weighted(u32 operation, randomb_fill_fn fill, void *source, const int64_t *weights,
 	size_t count, int64_t *out, uint8_t *reason) {

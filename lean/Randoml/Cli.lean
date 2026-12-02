@@ -105,7 +105,7 @@ def firstSome (first second : Option α) : Option α :=
   | none => second
 
 def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale probability : Option NamedFixed)
-    (defaults : Bool) : Chart.Spec :=
+    (ranks : Option Nat) (defaults : Bool) : Chart.Spec :=
   let zero := fromInt 0
   let one := fromInt 1
   let two := fromInt 2
@@ -159,14 +159,22 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale prob
         second := rate.map (·.value) |>.getD one
         title := "Gamma"
         parameters := s!"Parameters: shape={shape.map (·.text) |>.getD "2"}, rate={rate.map (·.text) |>.getD "1"}." }
-  | .weibull =>
+  | .weibull | .pareto =>
       let shape := chooseParameter defaults shape
       let scale := chooseParameter defaults scale
-      { kind := .weibull
+      { kind := if mode == .weibull then .weibull else .pareto
         first := shape.map (·.value) |>.getD two
         second := scale.map (·.value) |>.getD one
-        title := "Weibull"
+        title := if mode == .weibull then "Weibull" else "Pareto"
         parameters := s!"Parameters: shape={shape.map (·.text) |>.getD "2"}, scale={scale.map (·.text) |>.getD "1"}." }
+  | .zipf =>
+      let shape := chooseParameter defaults shape
+      let count := if defaults then 1000 else ranks.getD 1000
+      { kind := .zipf
+        first := shape.map (·.value) |>.getD one
+        second := fromInt (Int.ofNat count)
+        title := "Zipf"
+        parameters := s!"Parameters: exponent={shape.map (·.text) |>.getD "1"}, ranks={count}." }
 
 def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := Id.run do
   let mut selected := if normalInvocation program then Mode.normal else .uniform
@@ -181,10 +189,14 @@ def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := 
         | "--beta" => some .beta
         | "--gamma" => some .gamma
         | "--weibull" => some .weibull
+        | "--pareto" => some .pareto
+        | "--zipf" => some .zipf
         | _ =>
             if argument.startsWith "--beta=" then some .beta
             else if argument.startsWith "--gamma=" then some .gamma
             else if argument.startsWith "--weibull=" then some .weibull
+            else if argument.startsWith "--pareto=" then some .pareto
+            else if argument.startsWith "--zipf=" then some .zipf
             else none
       if let some candidate := candidate then
         if selected != .uniform ∧ selected != candidate then return .uniform
@@ -222,6 +234,8 @@ def embeddedKey : Mode → String
   | .beta => "beta"
   | .gamma => "gamma"
   | .weibull => "weibull"
+  | .pareto => "pareto"
+  | .zipf => "zipf"
   | .uniform => ""
 
 def renderEmbeddedKitty (chart : GeneratedCharts.EmbeddedChart) (tmux : Bool) :
@@ -311,6 +325,8 @@ def helpText (program : String) : String :=
     "      --beta[=B]      Beta distribution; optional B replaces default beta 2",
     "      --gamma[=K]     Gamma distribution; default shape 2, rate 1",
     "      --weibull[=K]   Weibull distribution; default shape 2, scale 1",
+    "      --pareto[=K]    Pareto distribution; default shape 2, scale 1",
+    "      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000",
     "",
     "Stdin operations:",
     "      --choose        Pick one random item from stdin",
@@ -339,7 +355,8 @@ def helpText (program : String) : String :=
     "      --mean M        Set mean for normal/log-normal; Poisson lambda alias",
     "      --stddev S      Set stddev for normal/log-normal",
     "      --rate R        Set exponential or Gamma rate",
-    "      --scale S       Set Weibull scale",
+    "      --scale S       Set Weibull or Pareto scale",
+    "      --ranks N       Set the number of ranks for finite Zipf",
     "      --lambda L      Set Poisson lambda (clearer alias for --mean)",
     "      --probability P Set geometric success probability; accepts 1e-20 or 2^-100",
     "      --alpha A       Set alpha for beta distribution",
@@ -472,6 +489,16 @@ def generate (options : Options) (source : CliSource.Source)
           (options.scale.map (·.value) |>.getD one) with
       | .error message => pure (.error message)
       | .ok (value, source) => pure (.ok (.fixed value, source))
+  | .pareto =>
+      match ← CliSource.pareto source (options.shape.map (·.value) |>.getD two)
+          (options.scale.map (·.value) |>.getD one) with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.fixed value, source))
+  | .zipf =>
+      let some plan := options.zipfPlan | return .error "Zipf parameters are absent"
+      match ← CliSource.zipf source plan with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.integer value, source))
 
 def generatedText (options : Options) : Generated → Except String String
   | .count value => pure (if options.encoding == .hex then String.ofList (Nat.toDigits 16 value) else toString value)
@@ -578,6 +605,8 @@ def modeName : Mode → String
   | .beta => "beta"
   | .gamma => "gamma"
   | .weibull => "weibull"
+  | .pareto => "pareto"
+  | .zipf => "zipf"
 
 def asciiWhitespace (byte : UInt8) : Bool :=
   byte = 9 ∨ byte = 10 ∨ byte = 11 ∨ byte = 12 ∨ byte = 13 ∨ byte = 32
@@ -737,7 +766,8 @@ def pushStringField (fields : Array String) (key value : String) : Array String 
 def stateNeedsPrecision (options : Options) : Bool :=
   !options.binary &&
     (options.mode == .exponential || options.mode == .logNormal ||
-      options.mode == .beta || options.mode == .gamma || options.mode == .weibull)
+      options.mode == .beta || options.mode == .gamma || options.mode == .weibull ||
+      options.mode == .pareto)
 
 theorem binary_state_needs_no_precision (options : Options) (h : options.binary = true) :
     stateNeedsPrecision options = false := by
@@ -785,9 +815,12 @@ def canonicalArgs (options : Options) (bounds : Option (Int × Int × Nat)) :
   | .gamma =>
       fields := pushStringField fields "shape" (options.shape.map (·.text) |>.getD "2")
       fields := pushStringField fields "rate" (options.rate.map (·.text) |>.getD "1")
-  | .weibull =>
+  | .weibull | .pareto =>
       fields := pushStringField fields "shape" (options.shape.map (·.text) |>.getD "2")
       fields := pushStringField fields "scale" (options.scale.map (·.text) |>.getD "1")
+  | .zipf =>
+      fields := pushStringField fields "shape" (options.shape.map (·.text) |>.getD "1")
+      fields := pushStringField fields "ranks" (toString (options.ranks.getD 1000))
   | .uniform => pure ()
   if stateNeedsPrecision options then
     fields := pushStringField fields "precision" (toString options.precision)
@@ -916,7 +949,7 @@ def run (arguments : Array ByteArray) : IO (Except String Unit) := do
   if options.view then
     return ← printChart arguments
       (chartSpec options.mode options.mean options.stddev options.rate options.lambda
-        options.alpha options.beta options.shape options.scale options.probability false) false
+        options.alpha options.beta options.shape options.scale options.probability options.ranks false) false
   runGeneration options
 
 @[export randoml_cli_run]

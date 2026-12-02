@@ -17,6 +17,8 @@ inductive Kind
   | beta
   | gamma
   | weibull
+  | pareto
+  | zipf
 deriving BEq, Repr
 
 structure Samples where
@@ -238,6 +240,34 @@ private def weibull (shape scale : Value) (count : Nat) : Option Samples := do
     pure (height value)
   pure { heights := heights.toArray, xMin := mul minimum scale, xMax := mul maximum scale }
 
+private def pareto (shape scale : Value) (count : Nat) : Option Samples := do
+  if shape.m ≤ 0 ∨ scale.m ≤ 0 ∨ !exponentIn shape 0 20 ∨
+      !exponentIn scale (-20) 20 then none else pure ()
+  let one := fromInt 1
+  let logarithm ← ln? (fromInt 100)
+  let endRatio ← exp? (div logarithm shape)
+  let spread := sub endRatio one
+  let power := add shape one
+  let heights ← (List.range count).mapM fun i => do
+    let ratio := add one (mul spread (fraction i (count - 1)))
+    let value ← ln? ratio
+    pure (height (← exp? (neg (mul power value))))
+  pure { heights := heights.toArray, xMin := scale, xMax := mul scale endRatio }
+
+private def zipf (shape ranks : Value) (capacity : Nat) : Option Samples := do
+  let n := (toIntTrunc ranks).toNat
+  if shape.m ≤ 0 ∨ shape.e < -3 ∨ compare shape (fromInt 2) > 0 ∨
+      n < 1 ∨ n > 1048576 ∨ compare ranks (fromInt (Int.ofNat n)) != 0 then none else pure ()
+  let count := min n capacity
+  let heights ← if count == 1 then pure #[65535] else do
+    let denominator := count - 1
+    let values ← (List.range count).mapM fun i => do
+      let rank := 1 + (i * (n - 1) + denominator / 2) / denominator
+      let log ← ln? (fromInt (Int.ofNat rank))
+      pure (height (← exp? (neg (mul shape log))))
+    pure values.toArray
+  pure { heights, xMin := fromInt 1, xMax := ranks }
+
 def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples := do
   if count < 2 ∨ maxSamples < count then none else pure ()
   match kind with
@@ -252,5 +282,7 @@ def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples :
   | .beta => beta first second count
   | .gamma => gamma first second count
   | .weibull => weibull first second count
+  | .pareto => pareto first second count
+  | .zipf => zipf first second count
 
 end Randoml.Curve

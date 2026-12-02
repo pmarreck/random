@@ -1,6 +1,7 @@
 import Randoml.Decimal
 import Randoml.Chart
 import Randoml.Geometric
+import Randoml.PowerLaws
 
 namespace Randoml.CliOptions
 
@@ -16,6 +17,8 @@ inductive Mode
   | beta
   | gamma
   | weibull
+  | pareto
+  | zipf
 deriving BEq, Repr
 
 inductive Operation
@@ -82,6 +85,8 @@ structure Options where
   alpha : Option NamedFixed := none
   beta : Option NamedFixed := none
   shape : Option NamedFixed := none
+  ranks : Option Nat := none
+  zipfPlan : Option Zipf := none
   view : Bool := false
   renderer : Option Chart.Renderer := none
   action : Option Action := none
@@ -278,6 +283,20 @@ def startsJson (text : String) : Bool :=
 def requireText (bytes : ByteArray) : Except String String :=
   optionToExcept "arguments other than --random-source paths must be valid UTF-8" (text? bytes)
 
+def parseRanks (text : String) : Option Nat := do
+  let n ← Decimal.parseInt text
+  if 1 ≤ n ∧ n ≤ 1048576 then pure n.toNat else none
+
+private def ranksError : String := "--ranks must be a whole number in [1, 1048576]"
+
+private def shapeMode (flag : String) : Mode :=
+  match flag with
+  | "--gamma" => .gamma
+  | "--weibull" => .weibull
+  | "--pareto" => .pareto
+  | "--zipf" => .zipf
+  | _ => .beta
+
 def validate (options : Options) (stateApplied : Bool := false) : Except String Options := do
   if options.modeCount > 1 then throw "only one distribution type can be specified"
   if options.operationCount > 1 then throw "only one stdin operation can be specified"
@@ -311,13 +330,19 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
     for parameter in [options.shape, options.rate] do
       if parameter.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
         throw "Gamma shape and rate must be in [2^-20, 2^21)"
-  if options.scale.isSome ∧ options.mode != .weibull ∧
+  if options.scale.isSome ∧ options.mode != .weibull ∧ options.mode != .pareto ∧
       (options.state.isNone ∨ stateApplied) then
-    throw "--scale requires --weibull"
+    throw "--scale requires --weibull or --pareto"
   if options.mode == .weibull then
     if options.shape.any (fun named => named.value.e < -3 ∨ named.value.e > 20) ∨
         options.scale.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
       throw "Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)"
+  if options.mode == .pareto then
+    if options.shape.any (fun named => named.value.e < 0 ∨ named.value.e > 20) ∨
+        options.scale.any (fun named => named.value.e < -20 ∨ named.value.e > 20) then
+      throw "Pareto shape must be in [1, 2^21) and scale in [2^-20, 2^21)"
+  if options.ranks.isSome ∧ options.mode != .zipf ∧ (options.state.isNone ∨ stateApplied) then
+    throw "--ranks requires --zipf"
   if options.lambda.isSome ∧ options.mode != .poisson then
     throw "--lambda requires --poisson"
   if options.probability.isSome ∧ options.mode != .geometric ∧
@@ -341,7 +366,12 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
     throw "--weighted does not support an empty delimiter"
   if options.delimiterSet ∧ (text? options.delimiter).isNone then
     throw "--delimiter must be valid UTF-8"
-  pure options
+  if options.mode == .zipf then
+    let shape := options.shape.map (·.value) |>.getD (fromInt 1)
+    let plan ← optionToExcept "Zipf exponent must be in [1/8, 2]"
+      (Zipf.prepare shape (options.ranks.getD 1000))
+    pure { options with zipfPlan := some plan }
+  else pure options
 
 def parse (arguments : Array ByteArray) : Except String Options := do
   let program := arguments[0]?.bind text? |>.map basename |>.getD "randoml"
@@ -451,9 +481,14 @@ def parse (arguments : Array ByteArray) : Except String Options := do
         let value ← requireText arguments[cursor + 1]!
         options ← setFixed options argument value
         nextIndex := cursor + 2
-    | "--beta" | "--gamma" | "--weibull" =>
-        options := selectMode options
-          (if argument == "--gamma" then .gamma else if argument == "--weibull" then .weibull else .beta)
+    | "--ranks" =>
+        if arguments.size ≤ cursor + 1 then throw ranksError
+        let value ← requireText arguments[cursor + 1]!
+        let ranks ← optionToExcept ranksError (parseRanks value)
+        options := { options with ranks := some ranks }
+        nextIndex := cursor + 2
+    | "--beta" | "--gamma" | "--weibull" | "--pareto" | "--zipf" =>
+        options := selectMode options (shapeMode argument)
         if cursor + 1 < arguments.size then
           if let some candidate := text? arguments[cursor + 1]! then
             if (Decimal.parse candidate).isSome ∨
@@ -470,6 +505,15 @@ def parse (arguments : Array ByteArray) : Except String Options := do
         else if let some value := attached argument "--weibull" then
           options := selectMode options .weibull
           options ← setShape options "--weibull" value
+        else if let some value := attached argument "--pareto" then
+          options := selectMode options .pareto
+          options ← setShape options "--pareto" value
+        else if let some value := attached argument "--zipf" then
+          options := selectMode options .zipf
+          options ← setShape options "--zipf" value
+        else if let some value := attached argument "--ranks" then
+          let ranks ← optionToExcept ranksError (parseRanks value)
+          options := { options with ranks := some ranks }
         else if let some value := attached argument "--count" then
           let parsed ← optionToExcept
             "--count must be a nonnegative whole number no larger than 2^53"

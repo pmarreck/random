@@ -39,7 +39,9 @@ typedef enum randomz_distribution {
 	RANDOMZ_DISTRIBUTION_BETA = 5,
 	RANDOMZ_DISTRIBUTION_GEOMETRIC = 6,
 	RANDOMZ_DISTRIBUTION_GAMMA = 7,
-	RANDOMZ_DISTRIBUTION_WEIBULL = 8
+	RANDOMZ_DISTRIBUTION_WEIBULL = 8,
+	RANDOMZ_DISTRIBUTION_PARETO = 9,
+	RANDOMZ_DISTRIBUTION_ZIPF = 10
 } randomz_distribution;
 
 /* Caller-owned, trivially serializable, and sensitive when secretly seeded.
@@ -144,13 +146,31 @@ int randomz_gamma(randomz_fill_fn fill, void *context,
 /* Shape in [2^-3, 2^21), scale in [2^-20, 2^21); reads one four-byte word. */
 int randomz_weibull(randomz_fill_fn fill, void *context,
 	randomz_fixed shape, randomz_fixed scale, randomz_fixed *out);
+/* Type I shape in [1, 2^21), scale in [2^-20, 2^21); reads one four-byte word. */
+int randomz_pareto(randomz_fill_fn fill, void *context,
+	randomz_fixed shape, randomz_fixed scale, randomz_fixed *out);
+
+/* Reusable finite Zipf plan. The exponent is in [1/8,2] and ranks are
+ * 1..2^20. Treat fields as private; initialize once, do not edit or serialize
+ * them, and use separate callback state/output for each concurrent draw.
+ * One rank returns 1 without reading. Output otherwise belongs to 1..ranks;
+ * rejection may consume more bytes and errors do not roll the source back. */
+typedef struct randomz_zipf_plan {
+	randomz_fixed shape;
+	uint32_t ranks;
+	uint32_t count;
+	int64_t ends[21];
+} randomz_zipf_plan;
+int randomz_zipf_prepare(randomz_fixed exponent, uint32_t ranks, randomz_zipf_plan *out);
+int randomz_zipf(randomz_fill_fn fill, void *context, const randomz_zipf_plan *plan, int64_t *out);
 
 /* Pure, entropy-free distribution curves for visualization. `first` and
  * `second` are mean/stddev (normal and log-normal), rate/zero
  * (exponential), lambda/zero (Poisson), probability/zero (geometric), or
- * alpha/beta (beta), shape/rate (Gamma), or shape/scale (Weibull). Heights are
+ * alpha/beta (beta), shape/rate (Gamma), shape/scale (Weibull and Pareto), or
+ * exponent/rank count (Zipf). Heights are
  * normalized to [0,65535]. Continuous curves write `capacity` samples;
- * Poisson writes one sample per integer when that fits, otherwise a
+ * Poisson and Zipf write one sample per integer when that fits, otherwise a
  * capacity-wide compressed curve. The caller supplies all storage. */
 int randomz_distribution_curve(randomz_distribution distribution,
 	randomz_fixed first, randomz_fixed second,

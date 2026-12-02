@@ -8,6 +8,7 @@ const fixed = @import("fixed");
 const fixed_simd = @import("fixed_simd");
 const ziggurat = @import("ziggurat.zig");
 pub const geometric = @import("geometric.zig");
+pub const power_laws = @import("power_laws.zig");
 
 const Blake3 = std.crypto.hash.Blake3;
 const kdf_context = "random drbg 2026-08-04 v1";
@@ -65,6 +66,8 @@ const Distribution = enum(c_int) {
     geometric = 6,
     gamma = 7,
     weibull = 8,
+    pareto = 9,
+    zipf = 10,
 };
 
 const RngError = error{
@@ -626,6 +629,37 @@ fn weibullCurve(shape: fixed.Fixed, scale: fixed.Fixed, heights: []u16, x_min: *
     x_max.* = Fixed.fromInternal(fixed.mul(maximum, scale));
 }
 
+fn paretoCurve(shape: fixed.Fixed, scale: fixed.Fixed, heights: []u16, x_min: *Fixed, x_max: *Fixed) void {
+    const one = fixed.fromInt(1);
+    const end_ratio = fixed.exp(fixed.div(fixed.ln(fixed.fromInt(100)), shape));
+    const spread = fixed.sub(end_ratio, one);
+    const power = fixed.add(shape, one);
+    const denominator = fixed.fromInt(@intCast(heights.len - 1));
+    for (heights, 0..) |*height, i| {
+        const fraction = fixed.div(fixed.fromInt(@intCast(i)), denominator);
+        const ratio = fixed.add(one, fixed.mul(spread, fraction));
+        height.* = curveHeight(fixed.exp(fixed.neg(fixed.mul(power, fixed.ln(ratio)))));
+    }
+    x_min.* = Fixed.fromInternal(scale);
+    x_max.* = Fixed.fromInternal(fixed.mul(scale, end_ratio));
+}
+
+fn zipfCurve(shape: fixed.Fixed, ranks: usize, output: []u16, written: *usize, x_min: *Fixed, x_max: *Fixed) void {
+    const count = @min(ranks, output.len);
+    if (count == 1) {
+        output[0] = 65535;
+    } else {
+        const denominator = count - 1;
+        for (output[0..count], 0..) |*height, i| {
+            const rank = 1 + (i * (ranks - 1) + denominator / 2) / denominator;
+            height.* = curveHeight(fixed.exp(fixed.neg(fixed.mul(shape, fixed.ln(fixed.fromInt(@intCast(rank)))))));
+        }
+    }
+    written.* = count;
+    x_min.* = Fixed.fromInternal(fixed.fromInt(1));
+    x_max.* = Fixed.fromInternal(fixed.fromInt(@intCast(ranks)));
+}
+
 pub export fn randomz_drbg_init(
     state: ?*Drbg,
     seed_material: ?[*]const u8,
@@ -1063,6 +1097,46 @@ pub export fn randomz_weibull(
     return @intFromEnum(Status.ok);
 }
 
+pub export fn randomz_pareto(fill: ?FillFn, context: ?*anyopaque, shape: Fixed, scale: Fixed, out: ?*Fixed) callconv(.c) c_int {
+    if (!validFixed(shape) or !validFixed(scale)) return errorStatus(error.InvalidArgument);
+    const output = out orelse return errorStatus(error.InvalidArgument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    output.* = Fixed.fromInternal(power_laws.pareto(source, uniform, shape.internal(), scale.internal()) catch |err| return errorStatus(err));
+    return @intFromEnum(Status.ok);
+}
+
+pub const ZipfPlan = extern struct {
+    shape: Fixed,
+    ranks: u32,
+    count: u32,
+    ends: [power_laws.block_capacity]i64,
+};
+
+pub export fn randomz_zipf_prepare(shape: Fixed, ranks: u32, out: ?*ZipfPlan) callconv(.c) c_int {
+    if (!validFixed(shape)) return errorStatus(error.InvalidArgument);
+    const output = out orelse return errorStatus(error.InvalidArgument);
+    const plan = power_laws.Zipf.init(shape.internal(), ranks) catch |err| return errorStatus(err);
+    output.* = .{ .shape = shape, .ranks = ranks, .count = @intCast(plan.count), .ends = plan.ends };
+    return @intFromEnum(Status.ok);
+}
+
+pub export fn randomz_zipf(fill: ?FillFn, context: ?*anyopaque, prepared: ?*const ZipfPlan, out: ?*i64) callconv(.c) c_int {
+    const output = out orelse return errorStatus(error.InvalidArgument);
+    const input = prepared orelse return errorStatus(error.InvalidArgument);
+    if (!validFixed(input.shape) or !power_laws.validZipfShape(input.shape.internal()) or
+        input.ranks == 0 or input.ranks > power_laws.max_ranks or input.count != 32 - @clz(input.ranks))
+        return errorStatus(error.InvalidArgument);
+    var previous: i64 = 0;
+    for (input.ends[0..input.count]) |end| {
+        if (end <= previous or end - previous > 1 << 48) return errorStatus(error.InvalidArgument);
+        previous = end;
+    }
+    const plan: power_laws.Zipf = .{ .shape = input.shape.internal(), .ranks = input.ranks, .count = input.count, .ends = input.ends };
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    output.* = plan.sample(source, range, uniform) catch |err| return errorStatus(err);
+    return @intFromEnum(Status.ok);
+}
+
 pub export fn randomz_distribution_curve(
     distribution_value: c_int,
     first: Fixed,
@@ -1082,6 +1156,8 @@ pub export fn randomz_distribution_curve(
         6 => .geometric,
         7 => .gamma,
         8 => .weibull,
+        9 => .pareto,
+        10 => .zipf,
         else => return @intFromEnum(Status.invalid_argument),
     };
     if (!validFixed(first) or !validFixed(second) or
@@ -1148,6 +1224,19 @@ pub export fn randomz_distribution_curve(
             if (!exponentIn(first, -3, 20) or !exponentIn(second, -20, 20))
                 return @intFromEnum(Status.numeric_error);
             weibullCurve(first.internal(), second.internal(), samples, minimum, maximum);
+        },
+        .pareto => {
+            if (first.m <= 0 or second.m <= 0) return errorStatus(error.InvalidArgument);
+            if (!exponentIn(first, 0, 20) or !exponentIn(second, -20, 20)) return errorStatus(error.NumericError);
+            paretoCurve(first.internal(), second.internal(), samples, minimum, maximum);
+        },
+        .zipf => {
+            if (!power_laws.validZipfShape(first.internal()) or second.m <= 0 or second.e < 0 or second.e > 20)
+                return errorStatus(error.InvalidArgument);
+            const ranks = fixed.toIntTrunc(second.internal());
+            if (ranks > power_laws.max_ranks or fixed.cmp(second.internal(), fixed.fromInt(ranks)) != 0)
+                return errorStatus(error.InvalidArgument);
+            zipfCurve(first.internal(), @intCast(ranks), samples, output_count, minimum, maximum);
         },
     }
     return @intFromEnum(Status.ok);

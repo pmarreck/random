@@ -35,6 +35,8 @@ enum {
 	RANDOMZ_DISTRIBUTION_BETA = 5, RANDOMZ_DISTRIBUTION_GEOMETRIC = 6,
 	RANDOMZ_DISTRIBUTION_GAMMA = 7,
 	RANDOMZ_DISTRIBUTION_WEIBULL = 8,
+	RANDOMZ_DISTRIBUTION_PARETO = 9,
+	RANDOMZ_DISTRIBUTION_ZIPF = 10,
 	RANDOMZ_BATCH_AUTO = 0, RANDOMZ_BATCH_SCALAR = 1, RANDOMZ_BATCH_SIMD = 2
 };
 #define randomz_uniform randomroc_uniform
@@ -45,6 +47,10 @@ enum {
 #define randomz_beta randomroc_beta
 #define randomz_gamma randomroc_gamma
 #define randomz_weibull randomroc_weibull
+#define randomz_pareto randomroc_pareto
+#define randomz_zipf_plan randomroc_zipf_plan
+#define randomz_zipf_prepare randomroc_zipf_prepare
+#define randomz_zipf randomroc_zipf
 #define randomz_range randomroc_range
 #define randomz_normal_int randomroc_normal_int
 #define randomz_geometric randomroc_geometric

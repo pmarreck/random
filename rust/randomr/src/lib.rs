@@ -30,6 +30,7 @@ mod drbg;
 mod error;
 mod fixed;
 mod geometric;
+mod power_laws;
 mod unsigned_count;
 mod ziggurat;
 
@@ -48,6 +49,7 @@ pub use drbg::Drbg;
 pub use error::Error;
 pub use fixed::Fixed;
 pub use geometric::Geometric;
+pub use power_laws::{Zipf, pareto};
 pub use unsigned_count::UnsignedCount;
 
 /// Largest exactly supported signed-integer magnitude and range cardinality.

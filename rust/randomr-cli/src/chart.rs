@@ -211,7 +211,7 @@ fn axis_legend(distribution: Distribution, curve: &Curve) -> Result<String, Stri
 	};
 	let kind = if matches!(
 		distribution,
-		Distribution::Poisson | Distribution::Geometric
+		Distribution::Poisson | Distribution::Geometric | Distribution::Zipf
 	) {
 		"mass"
 	} else {
@@ -244,12 +244,15 @@ fn sampled_curve(
 	capacity: usize,
 ) -> Result<(Curve, bool), Error> {
 	let curve = Curve::sample(distribution, first, second, capacity)?;
-	let discrete = distribution == Distribution::Poisson
+	let discrete = matches!(distribution, Distribution::Poisson | Distribution::Zipf)
 		&& curve.x_max.to_i64_trunc() - curve.x_min.to_i64_trunc() < capacity as i64;
 	Ok((curve, discrete))
 }
 
 fn map_x(index: usize, count: usize, left: i32, right: i32) -> i32 {
+	if count <= 1 {
+		return left;
+	}
 	let denominator = (count - 1) as u64;
 	let numerator = index as u64 * (right - left) as u64 + denominator / 2;
 	left + (numerator / denominator) as i32

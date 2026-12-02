@@ -42,6 +42,16 @@ RANDOMB_API int randomb_beta(randomb_fill_fn, void *, randomb_fixed, randomb_fix
 RANDOMB_API int randomb_gamma(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
 /* Shape in [2^-3, 2^21), scale in [2^-20, 2^21); reads one four-byte word. */
 RANDOMB_API int randomb_weibull(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
+RANDOMB_API int randomb_pareto(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);
+/* Same opaque-by-contract prepared plan and bounds as randomz_zipf_plan. */
+typedef struct randomb_zipf_plan {
+	randomb_fixed shape;
+	uint32_t ranks;
+	uint32_t count;
+	int64_t ends[21];
+} randomb_zipf_plan;
+RANDOMB_API int randomb_zipf_prepare(randomb_fixed, uint32_t, randomb_zipf_plan *);
+RANDOMB_API int randomb_zipf(randomb_fill_fn, void *, const randomb_zipf_plan *, int64_t *);
 RANDOMB_API int randomb_range(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 RANDOMB_API int randomb_normal_int(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 /* Failures before success, canonical arbitrary-width unsigned BLIP v1.2.

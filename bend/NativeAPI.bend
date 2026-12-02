@@ -11,6 +11,7 @@ import ./Decimal.bend as Decimal
 import ./Chart.bend as Chart
 import ./Batch.bend as Batch
 import ./Selection.bend as Selection
+import ./PowerLaws.bend as PowerLaws
 
 type Request is Data:
 	NoOp{}
@@ -34,6 +35,8 @@ type Request is Data:
 	Weights{op: U32, weights: List<&2, Core.Wide>}
 	WeightAdd{total_hi: U32, total_lo: U32, weight_hi: U32, weight_lo: U32}
 	Shuffle{count_hi: U32, count_lo: U32}
+	ZipfPrepare{mh: U32, ml: U32, e: U32, ranks: U32}
+	ZipfDraw{mh: U32, ml: U32, e: U32, ranks: U32, ends: List<&2, Core.Wide>}
 
 type Response is Data:
 	Acknowledged{}
@@ -123,7 +126,8 @@ def numeric(+op: U32, +a: Fixed.Fixed, +b: Fixed.Fixed) -> Draw.Program(Response
 							u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 5), u => Sampler.beta(a, b),
 								u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 6), u => Sampler.gamma_with_rate(a, b),
 									u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 7), u => Sampler.weibull(a, b),
-										u => Draw.reject(Fixed.Fixed, 1))))))))
+										u => Fixed.branch(Draw.Program(Fixed.Fixed), U32.is_eq(op, 8), u => PowerLaws.pareto(a, b),
+											u => Draw.reject(Fixed.Fixed, 1)))))))))
 			return number_out(value)
 	))
 
@@ -206,7 +210,7 @@ def curve_out(model: Chart.Chart) -> Response:
 			CurveOut{heights, lh, ll, le, hh, hl, he}
 
 def curve(+phase: U32, +kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +capacity: Core.Wide) -> Draw.Program(Response):
-	valid : Bool = U32.is_ge(kind, 1) && U32.is_le(kind, 8) && Fixed.valid(a) && Fixed.valid(b) &&
+	valid : Bool = U32.is_ge(kind, 1) && U32.is_le(kind, 10) && Fixed.valid(a) && Fixed.valid(b) &&
 		Bool.not(Core.u64_lt(capacity, Core.Wide{0, 2})) && Bool.not(Core.u64_lt(Core.Wide{0, 4096}, capacity))
 	Sampler.guard(Response, Core.choose_word(valid, 0, 1), u => (
 		Fixed.branch(Draw.Program(Response), U32.is_eq(phase, 0), u => Draw.pure(Response, integer_out(capacity)),
@@ -319,6 +323,15 @@ def program(request: Request) -> Draw.Program(Response):
 			do Draw.Program<Response>:
 				indices : List<&2, Core.Wide> <- Selection.shuffle(Core.Wide{hi, lo})
 				return IndicesOut{indices}
+		case ZipfPrepare{mh, ml, e, ranks}:
+			do Draw.Program<Response>:
+				plan : PowerLaws.Zipf <- Draw.checked(&2, PowerLaws.Zipf, PowerLaws.prepare_zipf(Fixed.Fixed{Core.Wide{mh, ml}, e}, ranks))
+				return IndicesOut{PowerLaws.ends(plan)}
+		case ZipfDraw{mh, ml, e, ranks, ends}:
+			do Draw.Program<Response>:
+				plan : PowerLaws.Zipf <- Draw.checked(&2, PowerLaws.Zipf, PowerLaws.restore_zipf(Fixed.Fixed{Core.Wide{mh, ml}, e}, ranks, ends))
+				value : Core.Wide <- PowerLaws.zipf(plan)
+				return integer_out(value)
 
 # The host obtains this boxed function from the effect payload. Ordinary
 # function segments are compiler-flattened, including function-valued returns;

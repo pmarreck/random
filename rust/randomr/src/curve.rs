@@ -27,6 +27,10 @@ pub enum Distribution {
 	Gamma,
 	/// Weibull density.
 	Weibull,
+	/// Pareto Type I density.
+	Pareto,
+	/// Finite Zipf probability mass.
+	Zipf,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,6 +85,8 @@ impl Curve {
 			Distribution::Beta => beta_curve(first, second, count),
 			Distribution::Gamma => gamma_curve(first, second, count),
 			Distribution::Weibull => weibull_curve(first, second, count),
+			Distribution::Pareto => pareto_curve(first, second, count),
+			Distribution::Zipf => zipf_curve(first, second, count),
 		}
 	}
 }
@@ -392,6 +398,55 @@ fn weibull_curve(shape: Fixed, scale: Fixed, count: usize) -> Result<Curve, Erro
 		heights,
 		x_min: minimum.mul(scale)?,
 		x_max: maximum.mul(scale)?,
+	})
+}
+
+fn pareto_curve(shape: Fixed, scale: Fixed, count: usize) -> Result<Curve, Error> {
+	require_positive(shape, 0, 20)?;
+	require_positive(scale, -20, 20)?;
+	let one = Fixed::from_i64(1);
+	let end_ratio = Fixed::from_i64(100).ln()?.div(shape)?.exp()?;
+	let spread = end_ratio.sub(one)?;
+	let power = shape.add(one)?;
+	let heights = (0..count)
+		.map(|i| {
+			let ratio = one.add(spread.mul(fraction(i, count - 1)?)?)?;
+			height(power.mul(ratio.ln()?)?.neg().exp()?)
+		})
+		.collect::<Result<Vec<_>, Error>>()?;
+	Ok(Curve {
+		heights,
+		x_min: scale,
+		x_max: scale.mul(end_ratio)?,
+	})
+}
+
+fn zipf_curve(shape: Fixed, ranks: Fixed, capacity: usize) -> Result<Curve, Error> {
+	require_positive(shape, -3, 1)?;
+	require_positive(ranks, 0, 20)?;
+	let n = ranks.to_i64_trunc();
+	if shape.cmp_value(Fixed::from_i64(2)).is_gt()
+		|| n > i64::from(crate::Zipf::MAX_RANKS)
+		|| ranks != Fixed::from_i64(n)
+	{
+		return Err(Error::InvalidArgument);
+	}
+	let count = (n as usize).min(capacity);
+	let heights = if count == 1 {
+		vec![u16::MAX]
+	} else {
+		let den = count - 1;
+		(0..count)
+			.map(|i| {
+				let rank = 1 + (i as u64 * (n as u64 - 1) + den as u64 / 2) / den as u64;
+				height(shape.mul(Fixed::from_i64(rank as i64).ln()?)?.neg().exp()?)
+			})
+			.collect::<Result<Vec<_>, Error>>()?
+	};
+	Ok(Curve {
+		heights,
+		x_min: Fixed::from_i64(1),
+		x_max: ranks,
 	})
 }
 

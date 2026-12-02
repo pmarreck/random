@@ -1,5 +1,6 @@
 import Randoml.Distribution
 import Randoml.Geometric
+import Randoml.PowerLaws
 import Randoml.Native
 
 namespace Randoml.CliSource
@@ -217,6 +218,23 @@ def weibull (source : Source) (shape scale : Value) : IO (Result Value) := do
           let some value := weibullFromUniform parameters u |
             return .error "RNG core failed: numeric failure"
           pure (.ok (value.value, source))
+
+def pareto (source : Source) (shape scale : Value) : IO (Result Value) := do
+  let some parameters := ParetoParameters.create shape scale |
+    return .error "RNG core failed: invalid Pareto parameters"
+  match ← nonzeroUniform source with
+  | .error message => pure (.error message)
+  | .ok (u, source) =>
+      let some value := paretoFromUniform parameters u | return .error "RNG core failed: numeric failure"
+      pure (.ok (value.value, source))
+
+def zipf (source : Source) (plan : Zipf) : IO (Result Int) := do
+  let drawRange := fun current start stop => ExceptT.mk (range current start stop)
+  let draw := fun current => ExceptT.mk (uniform current)
+  match ← (plan.sampleWith drawRange draw (availableFuel source 8) source).run with
+  | .error message => pure (.error message)
+  | .ok none => pure (.error "RNG core failed: position overflow")
+  | .ok (some outcome) => pure (.ok outcome)
 
 private def poissonLoop : Nat → Source → Value → Value → Int → IO (Result Int)
   | 0, _, _, _, _ => pure (.error "RNG core failed: position overflow")

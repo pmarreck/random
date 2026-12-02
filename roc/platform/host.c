@@ -251,6 +251,28 @@ int randomroc_weibull(randomroc_fill_fn fill, void *source, randomroc_fixed shap
 	randomroc_fixed scale, randomroc_fixed *out) {
 	return numeric_call(fill, source, 29, shape, scale, out);
 }
+int randomroc_pareto(randomroc_fill_fn fill, void *source, randomroc_fixed shape,
+	randomroc_fixed scale, randomroc_fixed *out) {
+	return numeric_call(fill, source, 30, shape, scale, out);
+}
+int randomroc_zipf_prepare(randomroc_fixed shape, uint32_t ranks, randomroc_zipf_plan *out) {
+	if (!out) return RANDOMROC_INVALID_ARGUMENT;
+	randomroc_zipf_plan plan = {.shape = shape, .ranks = ranks};
+	size_t written = 0;
+	Context context = {.integers = plan.ends, .capacity = 21, .written = &written};
+	int status = call(&context, 31, shape, (randomroc_fixed){0}, ranks, 0);
+	if (!status) {
+		plan.count = (uint32_t)written;
+		*out = plan;
+	}
+	return status;
+}
+int randomroc_zipf(randomroc_fill_fn fill, void *source, const randomroc_zipf_plan *plan, int64_t *out) {
+	if (!fill || !out || !plan || plan->count > 21) return RANDOMROC_INVALID_ARGUMENT;
+	Context context = {.fill = fill, .source = source, .integer = out,
+		.weights = plan->ends, .weight_count = plan->count};
+	return call(&context, 32, plan->shape, (randomroc_fixed){0}, plan->ranks, 0);
+}
 int randomroc_range(randomroc_fill_fn fill, void *source, int64_t first,
 	int64_t last, int64_t *out) {
 	return integer_call(fill, source, 6, (randomroc_fixed){0, 0}, first, last, out);

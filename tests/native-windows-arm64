@@ -22,7 +22,14 @@ if ! command -v ar >/dev/null; then
 fi
 input="$(cd -- "$1" && pwd -P)" || fail 'product path does not exist'
 work="$(mktemp -d "${TMPDIR:-/tmp}/random-win-arm64.XXXXXX")" || exit 1
-trap 'test_trash_on_exit "$work"' EXIT
+cleanup() {
+	local status=$?
+	# Windows will not rename the fixture tree while our cwd is inside it.
+	cd -- "$root" || return 1
+	(exit "$status")
+	test_trash_on_exit "$work"
+}
+trap cleanup EXIT
 product="$work/input with spaces"
 isolated="$work/publication root"
 elsewhere="$work/unrelated working directory"

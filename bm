@@ -152,6 +152,8 @@ case_names=(
 	gamma
 	gamma_fractional
 	weibull
+	pareto
+	zipf
 )
 case_arguments=(
 	"-d --seed 42 --binaryoutput --count $raw_bytes"
@@ -170,6 +172,8 @@ case_arguments=(
 	"-d --seed 42 --gamma=2 --rate=0.75 --count $count"
 	"-d --seed 42 --gamma=0.5 --rate=2.5 --count $count"
 	"-d --seed 42 --weibull=1.5 --scale=2.5 --count $count"
+	"-d --seed 42 --pareto=1.125 --scale=2.5 --count $count"
+	"-d --seed 42 --zipf=0.875 --ranks=1048576 --count $count"
 )
 
 require_command sha256sum

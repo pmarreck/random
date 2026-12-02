@@ -4,7 +4,7 @@ import Geometric
 # Canonical chart geometry: integer relative heights, exact axis bounds and
 # a stem-rendering hint. Terminal, pixels and encodings live elsewhere.
 Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.{
-	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull]
+	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull, Pareto, Zipf]
 
 	heights : Chart -> List(U16)
 	heights = |model| model.heights
@@ -71,8 +71,47 @@ Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.
 				check_parameter(second, -20, 20, Bool.True)?
 				weibull(first, second, capacity)
 			}
+			Pareto => {
+				check_parameter(first, 0, 20, Bool.True)?
+				check_parameter(second, -20, 20, Bool.True)?
+				pareto(first, second, capacity)
+			}
+			Zipf => zipf(first, second, capacity)
 		}
 	}
+}
+
+pareto : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+pareto = |shape, scale, count| {
+	end_ratio = Fixed.from_int(100).ln()?.div(shape)?.exp()?
+	spread = end_ratio.sub(one)?
+	power = shape.add(one)?
+	var $heights = []
+	for i in 0 ..< count {
+		ratio = one.add(spread.mul(fraction(i, count - 1)?)?)?
+		value = power.mul(ratio.ln()?)?.neg().exp()?
+		$heights = $heights.append(height(value)?)
+	}
+	Ok({ heights: $heights, x_min: scale, x_max: scale.mul(end_ratio)?, discrete: Bool.False })
+}
+
+zipf : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+zipf = |shape, ranks, capacity| {
+	check_parameter(shape, -3, 1, Bool.True)?
+	check_parameter(ranks, 0, 20, Bool.True)?
+	n = ranks.to_int_trunc()
+	if n > 1048576 or !ranks.is_eq(Fixed.from_int(n)) or shape.compare(two) > 0 return Err(Invalid)
+	if n == 1 return Ok({ heights: [65535], x_min: one, x_max: one, discrete: Bool.True })
+	total = n.to_u64_wrap()
+	count = if total < capacity total else capacity
+	den = count - 1
+	var $heights = []
+	for i in 0 ..< count {
+		rank = 1 + (i * (total - 1) + den / 2) / den
+		value = shape.mul(Fixed.from_int(rank.to_i64_wrap()).ln()?)?.neg().exp()?
+		$heights = $heights.append(height(value)?)
+	}
+	Ok({ heights: $heights, x_min: one, x_max: ranks, discrete: total <= capacity })
 }
 
 one : Fixed

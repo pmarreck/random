@@ -421,6 +421,7 @@ end
 
 local distributions = require("distributions")
 local geometric = require("geometric")
+local power_laws = require("power_laws")
 local unsigned_count = require("unsigned_count")
 local ONE_M, ONE_E = fx.from_int(1)
 local TWO_M, TWO_E = fx.from_int(2)
@@ -587,6 +588,8 @@ local view_titles = {
 	beta = "Beta",
 	gamma = "Gamma",
 	weibull = "Weibull",
+	pareto = "Pareto",
+	zipf = "Zipf",
 }
 
 local function selected_distribution_key(options)
@@ -598,7 +601,14 @@ local function selected_distribution_key(options)
 	if options.beta then return "beta" end
 	if options.gamma then return "gamma" end
 	if options.weibull then return "weibull" end
+	if options.pareto then return "pareto" end
+	if options.zipf then return "zipf" end
 	return nil
+end
+
+local function supports_range(options)
+	local key = selected_distribution_key(options)
+	return key == nil or key == "normal"
 end
 
 local function distribution_view_spec(options)
@@ -630,10 +640,14 @@ local function distribution_view_spec(options)
 		return key, options.shape or two, options.rate or one,
 			("Parameters: shape=%s, rate=%s."):format(
 				options.shape_text or "2", options.rate_text or "1")
-	elseif key == "weibull" then
+	elseif key == "weibull" or key == "pareto" then
 		return key, options.shape or two, options.scale or one,
 			("Parameters: shape=%s, scale=%s."):format(
 				options.shape_text or "2", options.scale_text or "1")
+	elseif key == "zipf" then
+		local rm, re = fx.from_int(options.ranks or 1000)
+		return key, options.shape or one, {rm, re},
+			("Parameters: exponent=%s, ranks=%d."):format(options.shape_text or "1", options.ranks or 1000)
 	end
 end
 
@@ -678,13 +692,15 @@ local function help_distribution(invocation)
 		["--exponential"] = "exponential", ["--poisson"] = "poisson",
 		["--geometric"] = "geometric",
 		["--log-normal"] = "log_normal", ["--beta"] = "beta", ["--gamma"] = "gamma",
-		["--weibull"] = "weibull",
+		["--weibull"] = "weibull", ["--pareto"] = "pareto", ["--zipf"] = "zipf",
 	}
 	for _, value in ipairs(argv) do
 		local candidate = flag_to_distribution[value]
 		if not candidate and value:match("^%-%-beta=") then candidate = "beta" end
 		if not candidate and value:match("^%-%-gamma=") then candidate = "gamma" end
 		if not candidate and value:match("^%-%-weibull=") then candidate = "weibull" end
+		if not candidate and value:match("^%-%-pareto=") then candidate = "pareto" end
+		if not candidate and value:match("^%-%-zipf=") then candidate = "zipf" end
 		if candidate then
 			if selected and selected ~= candidate then return nil end
 			selected = candidate
@@ -742,6 +758,8 @@ local function print_help(invocation, distribution)
 	print("      --beta[=B]      Beta distribution; optional B replaces default beta 2")
 	print("      --gamma[=K]     Gamma distribution; default shape 2, rate 1")
 	print("      --weibull[=K]   Weibull distribution; default shape 2, scale 1")
+	print("      --pareto[=K]    Pareto distribution; default shape 2, scale 1")
+	print("      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000")
 	print("")
 	print("Stdin operations:")
 	print("      --choose        Pick one random item from stdin")
@@ -770,7 +788,8 @@ local function print_help(invocation, distribution)
 	print("      --mean M        Set mean for normal/log-normal; Poisson lambda alias")
 	print("      --stddev S      Set stddev for normal/log-normal")
 	print("      --rate R        Set exponential or Gamma rate")
-	print("      --scale S       Set Weibull scale")
+	print("      --scale S       Set Weibull or Pareto scale")
+	print("      --ranks N       Set the number of ranks for finite Zipf")
 	print("      --lambda L      Set Poisson lambda (clearer alias for --mean)")
 	print("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100")
 	print("      --alpha A       Set alpha for beta distribution")
@@ -896,7 +915,7 @@ local function apply_state(options, positionals)
 
 	local args = decoded.args
 	local args_allowed = {op=true, distribution=true, range=true, count=true,
-		mean=true, stddev=true, rate=true, scale=true, lambda=true, alpha=true, beta=true, shape=true, p=true,
+		mean=true, stddev=true, rate=true, scale=true, lambda=true, alpha=true, beta=true, shape=true, ranks=true, p=true,
 		precision=true, binary=true, encoding=true, delim=true}
 	for key in pairs(args) do
 		if not args_allowed[key] then return nil, "unknown state args key: " .. tostring(key) end
@@ -913,7 +932,7 @@ local function apply_state(options, positionals)
 	if not cli_distribution and not cli_stdin_mode and args.distribution ~= nil then
 		options.normalized, options.exponential, options.poisson = false, false, false
 		options.log_normal, options.beta, options.gamma, options.geometric = false, false, false, false
-		options.weibull = false
+		options.weibull, options.pareto, options.zipf = false, false, false
 		if args.distribution == "uniform" then
 		elseif args.distribution == "normal" then options.normalized = true
 		elseif args.distribution == "exponential" then options.exponential = true
@@ -923,6 +942,8 @@ local function apply_state(options, positionals)
 		elseif args.distribution == "beta" then options.beta = true
 		elseif args.distribution == "gamma" then options.gamma = true
 		elseif args.distribution == "weibull" then options.weibull = true
+		elseif args.distribution == "pareto" then options.pareto = true
+		elseif args.distribution == "zipf" then options.zipf = true
 		else return nil, "state distribution is unsupported" end
 	end
 
@@ -969,8 +990,14 @@ local function apply_state(options, positionals)
 		elseif options.geometric then fixed_relevant.p = true
 		elseif options.beta then fixed_relevant.alpha, fixed_relevant.beta = true, true
 		elseif options.gamma then fixed_relevant.shape, fixed_relevant.rate = true, true
-		elseif options.weibull then fixed_relevant.shape, fixed_relevant.scale = true, true
+		elseif options.weibull or options.pareto then fixed_relevant.shape, fixed_relevant.scale = true, true
+		elseif options.zipf then fixed_relevant.shape = true
 		end
+	end
+	if options.zipf and options.ranks == nil and args.ranks ~= nil then
+		local ranks = type(args.ranks) == "string" and fx.parse_int_safe(args.ranks)
+		if not ranks or ranks < 1 or ranks > 1048576 then return nil, "state ranks are invalid" end
+		options.ranks = ranks
 	end
 	if fixed_relevant.p and options.probability == nil and args.p ~= nil then
 		local pm, pe = geometric.parse_probability(args.p)
@@ -1120,7 +1147,9 @@ local function parse_args()
 			options.distribution_cli = true
 		elseif arg_val == "--beta" or attached_option == "--beta" or
 			arg_val == "--gamma" or attached_option == "--gamma" or
-			arg_val == "--weibull" or attached_option == "--weibull" then
+			arg_val == "--weibull" or attached_option == "--weibull" or
+			arg_val == "--pareto" or attached_option == "--pareto" or
+			arg_val == "--zipf" or attached_option == "--zipf" then
 			local flag = attached_option or arg_val
 			options[flag:sub(3)] = true
 			options.distribution_cli = true
@@ -1365,6 +1394,15 @@ local function parse_args()
 			end
 			options.lambda = { lm, le }
 			options.lambda_text = value
+		elseif arg_val == "--ranks" or attached_option == "--ranks" then
+			local value = attached_value
+			if value == nil then i = i + 1; value = argv[i] end
+			local ranks = value and fx.parse_int_safe(value)
+			if not ranks or ranks < 1 or ranks > 1048576 then
+				stderr_write("Error: --ranks must be a whole number in [1, 1048576]\n")
+				os.exit(1)
+			end
+			options.ranks = ranks
 		elseif arg_val == "--probability" or attached_option == "--probability" then
 			local value = attached_value
 			if value == nil then i = i + 1; value = argv[i] end
@@ -1447,8 +1485,7 @@ local function parse_args()
 		stderr_write("Error: expected at most one range (dN, M-N, M..N, or M...N)\n")
 		os.exit(1)
 	end
-	if #positionals > 0 and (options.exponential or options.poisson or
-		options.log_normal or options.beta or options.gamma or options.weibull or options.geometric) then
+	if #positionals > 0 and not supports_range(options) then
 		stderr_write("Error: ranges do not apply to the selected distribution\n")
 		os.exit(1)
 	end
@@ -1495,6 +1532,8 @@ local function parse_args()
 	if options.beta then dist_count = dist_count + 1 end
 	if options.gamma then dist_count = dist_count + 1 end
 	if options.weibull then dist_count = dist_count + 1 end
+	if options.pareto then dist_count = dist_count + 1 end
+	if options.zipf then dist_count = dist_count + 1 end
 	if options.chart_renderer_flag and not options.view then
 		stderr_write("Error: --kitty, --sixel, --utf8, and --utf8-graphics require --help or --view\n")
 		os.exit(1)
@@ -1562,8 +1601,8 @@ local function parse_args()
 			os.exit(1)
 		end
 	end
-	if options.scale and not options.weibull then
-		stderr_write("Error: --scale requires --weibull\n")
+	if options.scale and not (options.weibull or options.pareto) then
+		stderr_write("Error: --scale requires --weibull or --pareto\n")
 		os.exit(1)
 	end
 	if options.weibull then
@@ -1571,6 +1610,25 @@ local function parse_args()
 		local se = options.scale and options.scale[2] or 0
 		if ke < -3 or ke > 20 or se < -20 or se > 20 then
 			stderr_write("Error: Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)\n")
+			os.exit(1)
+		end
+	end
+	if options.pareto then
+		local ke = options.shape and options.shape[2] or 1
+		local se = options.scale and options.scale[2] or 0
+		if ke < 0 or ke > 20 or se < -20 or se > 20 then
+			stderr_write("Error: Pareto shape must be in [1, 2^21) and scale in [2^-20, 2^21)\n")
+			os.exit(1)
+		end
+	end
+	if options.ranks and not options.zipf then
+		stderr_write("Error: --ranks requires --zipf\n")
+		os.exit(1)
+	end
+	if options.zipf and options.shape then
+		local m, e = unpack(options.shape)
+		if e < -3 or fx.cmp(m, e, TWO_M, TWO_E) > 0 then
+			stderr_write("Error: Zipf exponent must be in [1/8, 2]\n")
 			os.exit(1)
 		end
 	end
@@ -1662,16 +1720,9 @@ local function canonical_args_json(options, start_val, end_val, count)
 		return "{" .. table.concat(fields, ",") .. "}"
 	end
 
-	local distribution = options.normalized and "normal" or
-		(options.exponential and "exponential" or
-		(options.poisson and "poisson" or
-		(options.log_normal and "log-normal" or
-		(options.beta and "beta" or
-		(options.gamma and "gamma" or (options.weibull and "weibull" or
-		(options.geometric and "geometric" or "uniform")))))))
+	local distribution = (selected_distribution_key(options) or "uniform"):gsub("_", "-")
 	add_string("distribution", distribution)
-	local range_scaled = not (options.exponential or options.poisson or
-		options.log_normal or options.beta or options.gamma or options.weibull or options.geometric) and not
+	local range_scaled = supports_range(options) and not
 		(options.normalized and (options.mean or options.stddev))
 	if range_scaled then
 		add_string("range", exact_integer_text(start_val) .. ".." .. exact_integer_text(end_val))
@@ -1695,12 +1746,15 @@ local function canonical_args_json(options, start_val, end_val, count)
 	elseif options.gamma then
 		add_string("shape", options.shape_text or "2")
 		add_string("rate", options.rate_text or "1")
-	elseif options.weibull then
+	elseif options.weibull or options.pareto then
 		add_string("shape", options.shape_text or "2")
 		add_string("scale", options.scale_text or "1")
+	elseif options.zipf then
+		add_string("shape", options.shape_text or "1")
+		add_string("ranks", exact_integer_text(options.ranks or 1000))
 	end
 	if not options.binary_output and (options.exponential or options.log_normal or options.beta or
-		options.gamma or options.weibull) then
+		options.gamma or options.weibull or options.pareto) then
 		add_string("precision", exact_integer_text(options.precision))
 	end
 	local encoding
@@ -1901,8 +1955,7 @@ local function main()
 			os.exit(1)
 		end
 	else
-		local range_scaled = not (options.exponential or options.poisson or
-			options.log_normal or options.beta or options.gamma or options.weibull or options.geometric) and not
+		local range_scaled = supports_range(options) and not
 			(options.normalized and (options.mean or options.stddev))
 		if options.start_val == nil and options.end_val == nil and range_scaled then
 			show_defaults_msg = true
@@ -1913,8 +1966,7 @@ local function main()
 	end
 
 	-- Validate range for integer distributions
-	if not (options.exponential or options.poisson or options.log_normal or options.beta or
-		options.gamma or options.weibull or options.geometric) then
+	if supports_range(options) then
 		if start_val > end_val then
 			stderr_write("Error: start value must be less than or equal to end value\n")
 			os.exit(1)
@@ -1943,8 +1995,7 @@ local function main()
 	local binary_data = options.binary_output and buffer.new(sampled_chunk)
 	local binary_ptr
 	local binary_length = 0
-	local has_distribution = options.normalized or options.exponential or
-		options.poisson or options.log_normal or options.beta or options.gamma or options.weibull or options.geometric
+	local has_distribution = selected_distribution_key(options) ~= nil
 	local direct_binary = options.binary_output and not has_distribution and
 		start_val == 0 and end_val == 255
 	local function stdout_failure(code)
@@ -2000,10 +2051,13 @@ local function main()
 		binary_ptr = binary_data:reserve(sampled_chunk)
 	end
 
-	local prepared_geometric
+	local prepared_geometric, prepared_zipf
 	if options.geometric then
 		local probability = options.probability or {fx.parse("0.5")}
 		prepared_geometric = geometric.prepare(unpack(probability))
+	elseif options.zipf then
+		local shape = options.shape or {ONE_M, ONE_E}
+		prepared_zipf = power_laws.zipf_prepare(shape[1], shape[2], options.ranks or 1000)
 	end
 	local geometric_read = options.deterministic and drbg_draw_bytes or entropy_reader
 	local remaining = direct_binary and 0 or count
@@ -2042,6 +2096,12 @@ local function main()
 			local shape = options.shape or {TWO_M, TWO_E}
 			local scale = options.scale or {ONE_M, ONE_E}
 			value = { weibull_random(shape[1], shape[2], scale[1], scale[2], uniform_func) }
+		elseif options.pareto then
+			local shape = options.shape or {TWO_M, TWO_E}
+			local scale = options.scale or {ONE_M, ONE_E}
+			value = { power_laws.pareto(shape[1], shape[2], scale[1], scale[2], uniform_func) }
+		elseif options.zipf then
+			value = power_laws.zipf(prepared_zipf, rand_func, uniform_func)
 		elseif options.normalized then
 			if options.mean or options.stddev then
 				-- Use custom mean/stddev, output as an int rounded to

@@ -5,6 +5,7 @@ local b3 = require("blake3")
 local fx = require("fixed")
 local distributions = require("distributions")
 local geometric = require("geometric")
+local power_laws = require("power_laws")
 local u64 = ffi.typeof("uint64_t")
 local i64 = ffi.typeof("int64_t")
 local LIMIT = 9007199254740992
@@ -132,6 +133,15 @@ function M.from_state(state)
 		fixed_parameter(km, ke, true)
 		fixed_parameter(sm, se, true)
 		return distributions.weibull(km, ke, sm, se, function() return self:uniform() end)
+	end
+	function rng:pareto(km, ke, sm, se)
+		fixed_parameter(km, ke, true)
+		fixed_parameter(sm, se, true)
+		return power_laws.pareto(km, ke, sm, se, function() return self:uniform() end)
+	end
+	function rng:zipf(plan)
+		return power_laws.zipf(plan, function(lo, hi) return self:range(lo, hi) end,
+			function() return self:uniform() end)
 	end
 	function rng:poisson(m, e)
 		fixed_parameter(m, e, true)

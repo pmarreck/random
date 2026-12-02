@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -u
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$root/tests/product_paths.sh"
+zig build library --prefix "$RANDOM_TEST_ZIG_OUT" -Doptimize=ReleaseFast || exit 1
+case "$(uname -s)" in Darwin) suffix=dylib ;; *) suffix=so ;; esac
+sources=(randomz "$RANDOM_TEST_ZIG_OUT/lib/librandomz.$suffix")
+if [ "$(uname -s)" = Linux ]; then
+	source "$root/tests/roc_native_setup.sh"
+	roc_native_setup || exit 1
+	sources+=(randomroc "$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.so")
+fi
+source "$root/tests/bend_native_setup.sh"
+bend_native_setup || exit 1
+sources+=(randomb "$RANDOM_BEND_SHARED_LIBRARY")
+export LUA_PATH="$root/lib/?.lua;;"
+exec luajit "$root/tests/power_laws.lua" "${sources[@]}"

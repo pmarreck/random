@@ -40,7 +40,7 @@ static int make_curve(randomz_distribution distribution, randomz_fixed first,
 		sampled->heights, capacity, &sampled->count, &sampled->x_min, &sampled->x_max);
 	if (status != RANDOMZ_OK) return status;
 	sampled->discrete = false;
-	if (distribution == RANDOMZ_DISTRIBUTION_POISSON) {
+	if (distribution == RANDOMZ_DISTRIBUTION_POISSON || distribution == RANDOMZ_DISTRIBUTION_ZIPF) {
 		int64_t minimum;
 		int64_t maximum;
 		if (randomz_fixed_to_int_trunc(sampled->x_min, &minimum) != RANDOMZ_OK ||
@@ -96,7 +96,8 @@ static int axis_legend(randomz_distribution distribution, const curve *sampled)
 	printf("Horizontal axis: %s to %s (ticks: %s, %s, %s)", x[0], x[4], x[1], x[2], x[3]);
 	if (scale != 0) printf("; multiply x labels by 2^%" PRId32, scale);
 	printf(".\nVertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).\n",
-		distribution == RANDOMZ_DISTRIBUTION_POISSON || distribution == RANDOMZ_DISTRIBUTION_GEOMETRIC
+		distribution == RANDOMZ_DISTRIBUTION_POISSON || distribution == RANDOMZ_DISTRIBUTION_GEOMETRIC ||
+		distribution == RANDOMZ_DISTRIBUTION_ZIPF
 			? "mass" : "density");
 	return ferror(stdout) ? -1 : RANDOMZ_OK;
 }
@@ -133,6 +134,7 @@ static void draw_line(uint8_t *canvas, size_t width, size_t height,
 
 static int map_x(size_t index, size_t count, int left, int right)
 {
+	if (count <= 1) return left;
 	uint64_t denominator = count - 1;
 	uint64_t numerator = (uint64_t)index * (uint64_t)(right - left) + denominator / 2;
 	return left + (int)(numerator / denominator);

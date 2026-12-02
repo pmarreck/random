@@ -385,6 +385,74 @@ def weibull_checked(+a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2,
 			weibull_rel(bounds, a, b, count)
 	))
 
+def power_height(base: Fixed.Fixed, power: Fixed.Fixed) -> Result<&2, &2, U32, U32>:
+	do Result<&2, &2, U32, U32>:
+		log : Fixed.Fixed <- Fixed.ln(base)
+		score : Fixed.Fixed <- Fixed.mul(power, log)
+		value : Fixed.Fixed <- Fixed.exp(Fixed.neg(score))
+		height(value)
+
+def pareto_heights(fuel: Nat, +index: Nat, +den: Nat, +span: Fixed.Fixed, +power: Fixed.Fixed) -> Result<&2, &2, U32, List<&2, U32>>:
+	match fuel:
+		case 0n:
+			Done{Nil{}}
+		case 1n+p:
+			do Result<&2, &2, U32, List<&2, U32>>:
+				part : Fixed.Fixed <- ratio(index, den)
+				shift : Fixed.Fixed <- Fixed.mul(span, part)
+				base : Fixed.Fixed <- Fixed.add(Fixed.one(), shift)
+				h : U32 <- power_height(base, power)
+				tail : List<&2, U32> <- pareto_heights(p, Nat.add(index, 1n), den, span, power)
+				return Con{h, tail}
+
+def pareto_checked(+shape: Fixed.Fixed, +scale: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		a : Unit <- valid_parameter(shape, 0, 20, True{})
+		b : Unit <- valid_parameter(scale, 4294967276, 20, True{})
+		log : Fixed.Fixed <- Fixed.ln(Fixed.small(100))
+		score : Fixed.Fixed <- Fixed.div(log, shape)
+		+end_ratio : Fixed.Fixed <- Fixed.exp(score)
+		span : Fixed.Fixed <- Fixed.sub(end_ratio, Fixed.one())
+		power : Fixed.Fixed <- Fixed.add(shape, Fixed.one())
+		heights : List<&2, U32> <- pareto_heights(count, 0n, Nat.sub(count, 1n), span, power)
+		maximum : Fixed.Fixed <- Fixed.mul(scale, end_ratio)
+		return Chart{heights, scale, maximum, False{}}
+
+def zipf_heights(fuel: Nat, +index: Nat, +den: Nat, +span: Nat, +shape: Fixed.Fixed) -> Result<&2, &2, U32, List<&2, U32>>:
+	match fuel:
+		case 0n:
+			Done{Nil{}}
+		case 1n+p:
+			do Result<&2, &2, U32, List<&2, U32>>:
+				rank : Nat = Nat.add(1n, Nat.div(Nat.add(Nat.mul(index, span), Nat.div(den, 2n)), den))
+				base : Fixed.Fixed <- Fixed.from_int(Count.nat_wide(rank))
+				h : U32 <- power_height(base, shape)
+				tail : List<&2, U32> <- zipf_heights(p, Nat.add(index, 1n), den, span, shape)
+				return Con{h, tail}
+
+def zipf_chart(+shape: Fixed.Fixed, ranks: Fixed.Fixed, +n: Nat, +capacity: Nat) -> Result<&2, &2, U32, Chart>:
+	match n:
+		case 0n:
+			Fail{1}
+		case 1n:
+			Done{Chart{Con{65535, Nil{}}, Fixed.one(), ranks, True{}}}
+		case 2n+p:
+			do Result<&2, &2, U32, Chart>:
+				+n : Nat = 2n+p
+				+discrete : Bool = Nat.is_le(n, capacity)
+				+count : Nat = Fixed.branch(Nat, discrete, u => n, u => capacity)
+				heights : List<&2, U32> <- zipf_heights(count, 0n, Nat.sub(count, 1n), Nat.sub(n, 1n), shape)
+				return Chart{heights, Fixed.one(), ranks, discrete}
+
+def zipf_checked(+shape: Fixed.Fixed, +ranks: Fixed.Fixed, +capacity: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		a : Unit <- valid_parameter(shape, 4294967293, 1, True{})
+		b : Unit <- valid_parameter(ranks, 0, 20, True{})
+		+n : U32 = Decimal.exponent_low(Fixed.to_int_trunc(ranks))
+		+exact : Fixed.Fixed = Fixed.small(n)
+		valid : Bool = U32.is_le(n, 1048576) && Bool.not(Fixed.less(ranks, exact) || Fixed.less(exact, ranks) || Fixed.less(Fixed.small(2), shape))
+		Count.guard(Chart, valid, u => zipf_chart(shape, ranks, U32.to_nat(n), capacity))
+
 def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
 	Count.guard(Chart, Fixed.valid(a) && Fixed.valid(b) && Nat.is_ge(count, 2n) && Nat.is_le(count, 4096n), u =>
 		Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 1), u => normal_checked(a, b, count),
@@ -392,6 +460,8 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 5), u => beta_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 7), u => gamma_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 8), u => weibull_checked(a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 9), u => pareto_checked(a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 10), u => zipf_checked(a, b, count),
 		u => Count.guard(Chart, Fixed.is_zero(b), u =>
 			Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 2), u => (
 				do Result<&2, &2, U32, Chart>:
@@ -405,4 +475,4 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 				do Result<&2, &2, U32, Chart>:
 					prepared : Geometric.Prepared <- Geometric.prepare(a)
 					geometric(a, count)
-			), u => Fail{1}))))))))))
+			), u => Fail{1}))))))))))))

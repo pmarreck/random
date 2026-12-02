@@ -2,7 +2,7 @@ use std::env;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use randomr::Fixed;
+use randomr::{Fixed, Zipf};
 use zeroize::Zeroize;
 
 use crate::decimal::{parse_fixed, parse_safe_i64};
@@ -21,6 +21,8 @@ pub enum Mode {
 	Beta,
 	Gamma,
 	Weibull,
+	Pareto,
+	Zipf,
 }
 
 #[derive(Debug)]
@@ -61,6 +63,8 @@ pub struct Options {
 	pub alpha: Option<(Fixed, String)>,
 	pub beta: Option<(Fixed, String)>,
 	pub shape: Option<(Fixed, String)>,
+	pub ranks: Option<u32>,
+	pub zipf_plan: Option<Zipf>,
 }
 
 impl Options {
@@ -103,6 +107,8 @@ impl Options {
 			alpha: None,
 			beta: None,
 			shape: None,
+			ranks: None,
+			zipf_plan: None,
 		}
 	}
 
@@ -257,7 +263,14 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 				let value = next(args, &mut index, &format!("{argument} requires a number"))?;
 				set_fixed(&mut options, argument, value)?;
 			}
-			"--beta" | "--gamma" | "--weibull" => {
+			"--ranks" => {
+				let value = next(args, &mut index, RANKS_ERROR)?;
+				options.ranks = Some(parse_ranks(value).ok_or(RANKS_ERROR)?);
+			}
+			_ if argument.starts_with("--ranks=") => {
+				options.ranks = Some(parse_ranks(&argument[8..]).ok_or(RANKS_ERROR)?);
+			}
+			"--beta" | "--gamma" | "--weibull" | "--pareto" | "--zipf" => {
 				options.select(shape_mode(argument));
 				if let Some(candidate) = args.get(index + 1) {
 					let numeric = parse_fixed(candidate).is_some();
@@ -270,7 +283,9 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 			}
 			_ if argument.starts_with("--beta=")
 				|| argument.starts_with("--gamma=")
-				|| argument.starts_with("--weibull=") =>
+				|| argument.starts_with("--weibull=")
+				|| argument.starts_with("--pareto=")
+				|| argument.starts_with("--zipf=") =>
 			{
 				let (flag, value) = argument.split_once('=').unwrap();
 				options.select(shape_mode(flag));
@@ -445,8 +460,8 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 		}) {
 		return Err("Gamma shape and rate must be in [2^-20, 2^21)".to_owned());
 	}
-	if options.scale.is_some() && options.mode != Mode::Weibull {
-		return Err("--scale requires --weibull".to_owned());
+	if options.scale.is_some() && !matches!(options.mode, Mode::Weibull | Mode::Pareto) {
+		return Err("--scale requires --weibull or --pareto".to_owned());
 	}
 	if options.mode == Mode::Weibull
 		&& (options
@@ -459,6 +474,30 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 				.is_some_and(|(v, _)| !(-20..=20).contains(&v.e())))
 	{
 		return Err("Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)".to_owned());
+	}
+	if options.mode == Mode::Pareto
+		&& (options
+			.shape
+			.as_ref()
+			.is_some_and(|(v, _)| !(0..=20).contains(&v.e()))
+			|| options
+				.scale
+				.as_ref()
+				.is_some_and(|(v, _)| !(-20..=20).contains(&v.e())))
+	{
+		return Err("Pareto shape must be in [1, 2^21) and scale in [2^-20, 2^21)".to_owned());
+	}
+	if options.ranks.is_some() && options.mode != Mode::Zipf {
+		return Err("--ranks requires --zipf".to_owned());
+	}
+	if options.mode == Mode::Zipf {
+		options.zipf_plan = Some(
+			Zipf::new(
+				options.shape.as_ref().map_or(Fixed::from_i64(1), |v| v.0),
+				options.ranks.unwrap_or(1000),
+			)
+			.map_err(|_| "Zipf exponent must be in [1/8, 2]".to_owned())?,
+		);
 	}
 	if options.lambda.is_some() && options.mode != Mode::Poisson {
 		return Err("--lambda requires --poisson".to_owned());
@@ -642,8 +681,17 @@ fn shape_mode(flag: &str) -> Mode {
 		"--beta" => Mode::Beta,
 		"--gamma" => Mode::Gamma,
 		"--weibull" => Mode::Weibull,
+		"--pareto" => Mode::Pareto,
+		"--zipf" => Mode::Zipf,
 		_ => unreachable!(),
 	}
+}
+
+const RANKS_ERROR: &str = "--ranks must be a whole number in [1, 1048576]";
+
+pub(super) fn parse_ranks(text: &str) -> Option<u32> {
+	let ranks = u32::try_from(parse_safe_i64(text)?).ok()?;
+	(1..=Zipf::MAX_RANKS).contains(&ranks).then_some(ranks)
 }
 
 fn set_shape(options: &mut Options, flag: &str, text: &str) -> Result<(), String> {

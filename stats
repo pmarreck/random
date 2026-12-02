@@ -14,10 +14,11 @@ lean_cli="${RANDOM_STATS_LEAN_CLI:-$("$root/build-support/product-path" lean)/bi
 
 usage() {
 	cat <<'EOF'
-Usage: ./stats [--all | --lua | --c | --rust | --lean | --roc | --cli PATH | --ziggurat [N]]
+Usage: ./stats [--all | --lua | --c | --rust | --lean | --roc | --bend | --cli PATH | --ziggurat [N]]
 
 Runs raw-stream and distribution sanity checks without writing sample data to
-disk. Default: all available implementations, including Roc on Linux.
+disk. Default: all available implementations, including Roc on Linux and Bend
+when RANDOM_STATS_BEND_CLI is set. Use --bend to build and check Bend alone.
 --ziggurat compares three experimental samplers across four shapes (default 96M).
 
 Environment:
@@ -26,7 +27,7 @@ Environment:
   RANDOM_STATS_SKIP_TRUE=1   omit the nondeterministic OS-CSPRNG sample
   FAST=1                     use 262144 bytes / 10000 distribution values
   RANDOM_STATS_SKIP_BUILD=1   use explicitly selected installed products (Nix checks)
-  RANDOM_STATS_{LUA,ZIG,RUST,LEAN,ROC}_CLI  explicit CLI paths
+  RANDOM_STATS_{LUA,ZIG,RUST,LEAN,ROC,BEND}_CLI  explicit CLI paths
 EOF
 }
 
@@ -42,7 +43,7 @@ case "${1:---all}" in
 		targets=("Rust core / CLI:$rust_cli") ;;
 	--lean)
 		targets=("Lean core / native CLI:$lean_cli") ;;
-	--roc)
+	--roc|--bend)
 		targets=() ;;
 	--cli)
 		if [ "$#" -ne 2 ]; then usage >&2; exit 2; fi
@@ -58,6 +59,17 @@ if [ "${1:---all}" = --roc ] ||
 	if [ "${RANDOM_STATS_SKIP_BUILD:-0}" != 1 ]; then "$root/build" --impl roc >&2 || exit 1; fi
 	roc_cli="${RANDOM_STATS_ROC_CLI:-$("$root/build-support/product-path" roc)/bin/randomroc}"
 	targets+=("Roc core / C FFI:$roc_cli")
+fi
+
+if [ "${1:---all}" = --bend ] ||
+   { [ "${1:---all}" = --all ] && [ -n "${RANDOM_STATS_BEND_CLI:-}" ]; }; then
+	bend_cli="${RANDOM_STATS_BEND_CLI:-}"
+	if [ -z "$bend_cli" ]; then
+		if [ "${RANDOM_STATS_SKIP_BUILD:-0}" != 1 ]; then "$root/build" --impl bend >&2 || exit 1; fi
+		bend_product="$("$root/build-support/product-path" bend)" || exit 1
+		bend_cli="$bend_product/bin/randomb"
+	fi
+	targets+=("Bend core / C FFI:$bend_cli")
 fi
 
 if [ "${RANDOM_STATS_SKIP_BUILD:-0}" != 1 ]; then

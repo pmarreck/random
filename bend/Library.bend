@@ -12,6 +12,7 @@ import ./Decimal.bend as Decimal
 import ./Chart.bend as Chart
 import ./Batch.bend as Batch
 import ./Selection.bend as Selection
+import ./PowerLaws.bend as PowerLaws
 
 def new_seed(material: List<&2, U32>) -> Result<&2, &2, U32, Core.Stream>:
 	Core.new_seed(material)
@@ -72,6 +73,15 @@ def gamma_with_rate(shape: Fixed.Fixed, rate: Fixed.Fixed) -> Draw.Program(Fixed
 
 def weibull(shape: Fixed.Fixed, scale: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.weibull(shape, scale)
+
+def pareto(shape: Fixed.Fixed, scale: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
+	PowerLaws.pareto(shape, scale)
+
+def prepare_zipf(shape: Fixed.Fixed, ranks: U32) -> Result<&2, &2, U32, PowerLaws.Zipf>:
+	PowerLaws.prepare_zipf(shape, ranks)
+
+def zipf(plan: PowerLaws.Zipf) -> Draw.Program(Core.Wide):
+	PowerLaws.zipf(plan)
 
 def beta(alpha: Fixed.Fixed, shape: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 	Sampler.beta(alpha, shape)

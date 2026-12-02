@@ -49,6 +49,28 @@ is_json_error() {
 		[[ "$output" == *'},"notices":[],"warnings":[]}' ]]
 }
 
+# awk is already required for the statistics above these comparisons and is
+# shipped with Git Bash. Reject missing/non-numeric statistics, and keep
+# thresholds (including inclusive versus strict bounds) explicit at call sites.
+stat_between() {
+	LC_ALL=C awk -v value="$1" -v lo="$2" -v hi="$3" -v inclusive="${4:-0}" '
+		BEGIN {
+			if (value !~ /^-?[0-9]+([.][0-9]+)?$/) exit 1
+			value += 0
+			exit !((lo == "" || (inclusive ? value >= lo : value > lo)) &&
+			       (hi == "" || (inclusive ? value <= hi : value < hi)))
+		}'
+}
+
+stat_difference() {
+	LC_ALL=C awk -v measured="$1" -v expected="$2" -v digits="$3" '
+		BEGIN {
+			if (measured !~ /^-?[0-9]+([.][0-9]+)?$/) exit 1
+			difference = measured - expected
+			printf "%.*f\n", digits, difference < 0 ? -difference : difference
+		}'
+}
+
 # Test the unified random function
 test_random() {
 	local fails=0
@@ -912,19 +934,19 @@ test_random() {
 
 		echo "  seed=$seed  Within 1σ: $PCT_1SD% (expected ~68%)  2σ: $PCT_2SD% (expected ~95%)  3σ: $PCT_3SD% (expected ~99.7%)  excess kurtosis: $KURTOSIS (expected ~0, triangular ~-0.6)"
 
-		if (( $(echo "$PCT_1SD < 55 || $PCT_1SD > 80" | bc -l) )); then
+		if ! stat_between "$PCT_1SD" 55 80 1; then
 			echo "  ✗ seed=$seed: 1σ out of range [55%, 80%]" >&2
 			normal_pass=false
 		fi
-		if (( $(echo "$PCT_2SD < 85 || $PCT_2SD > 99" | bc -l) )); then
+		if ! stat_between "$PCT_2SD" 85 99 1; then
 			echo "  ✗ seed=$seed: 2σ out of range [85%, 99%]" >&2
 			normal_pass=false
 		fi
-		if (( $(echo "$PCT_3SD < 98" | bc -l) )); then
+		if ! stat_between "$PCT_3SD" 98 '' 1; then
 			echo "  ✗ seed=$seed: 3σ < 98%" >&2
 			normal_pass=false
 		fi
-		if (( $(echo "$KURTOSIS < -0.4" | bc -l) )); then
+		if ! stat_between "$KURTOSIS" -0.4 '' 1; then
 			echo "  ✗ seed=$seed: excess kurtosis $KURTOSIS < -0.4 -- shape is too flat-topped/bounded for a normal distribution (symmetric triangular measures ~-0.6)" >&2
 			normal_pass=false
 		fi
@@ -1173,10 +1195,13 @@ test_random() {
 			(( bn_sumsq += decimal * decimal ))
 		done
 		local bn_pct=$((bn_center * 100 / bn_bytes))
-		local bn_stddev=$(echo "scale=4; sqrt(($bn_sumsq / $bn_bytes) - ($bn_sum / $bn_bytes)^2)" | bc -l)
+		local bn_variance_num=$((bn_sumsq * bn_bytes - bn_sum * bn_sum))
+		local bn_stddev
+		bn_stddev=$(LC_ALL=C awk -v num="$bn_variance_num" -v n="$bn_bytes" '
+			BEGIN { printf "%.4f\n", sqrt(num / (n * n)) }')
 
 		if [ "$bn_pct" -ge 35 ] && [ "$bn_pct" -le 85 ] && \
-		   (( $(echo "$bn_stddev > 15" | bc -l) )); then
+		   (( bn_variance_num > 225 * bn_bytes * bn_bytes )); then
 			echo "✓ Binary normalized test passed ($bn_pct% in center, stddev=$bn_stddev)"
 		else
 			echo "✗ Binary normalized test failed: $bn_pct% in center, stddev=$bn_stddev" >&2
@@ -1460,10 +1485,11 @@ verycommon:100"
 		}')
 
 		eval "$stats"
-		local mean_diff=$(echo "scale=2; if ($MEAN - $custom_mean < 0) $custom_mean - $MEAN else $MEAN - $custom_mean" | bc -l)
-		local stddev_diff=$(echo "scale=2; if ($STDDEV - $custom_stddev < 0) $custom_stddev - $STDDEV else $STDDEV - $custom_stddev" | bc -l)
+		local mean_diff stddev_diff
+		mean_diff=$(stat_difference "$MEAN" "$custom_mean" 2)
+		stddev_diff=$(stat_difference "$STDDEV" "$custom_stddev" 2)
 
-		if (( $(echo "$mean_diff < 2" | bc -l) )) && (( $(echo "$stddev_diff < 2" | bc -l) )); then
+		if stat_between "$mean_diff" '' 2 && stat_between "$stddev_diff" '' 2; then
 			echo "  seed=$seed  mean=$MEAN stddev=$STDDEV -> ok"
 		else
 			echo "  ✗ seed=$seed: mean=$MEAN vs $custom_mean, stddev=$STDDEV vs $custom_stddev" >&2
@@ -1531,9 +1557,10 @@ verycommon:100"
 		}')
 
 		eval "$stats"
-		local mean_diff=$(echo "scale=4; if ($MEAN - $neg_mean < 0) $neg_mean - $MEAN else $MEAN - $neg_mean" | bc -l)
+		local mean_diff
+		mean_diff=$(stat_difference "$MEAN" "$neg_mean" 4)
 
-		if (( $(echo "$mean_diff < 0.7" | bc -l) )); then
+		if stat_between "$mean_diff" '' 0.7; then
 			echo "  seed=$seed  mean=$MEAN stddev=$STDDEV -> ok"
 		else
 			echo "  ✗ seed=$seed: mean=$MEAN vs $neg_mean (diff=$mean_diff, tolerance 0.7)" >&2
@@ -1573,9 +1600,10 @@ verycommon:100"
 		END { printf "MEAN=%.4f\n", sum / n }')
 
 		eval "$stats"
-		local mean_diff=$(echo "scale=4; if ($MEAN - $neg_range_center < 0) $neg_range_center - $MEAN else $MEAN - $neg_range_center" | bc -l)
+		local mean_diff
+		mean_diff=$(stat_difference "$MEAN" "$neg_range_center" 4)
 
-		if (( $(echo "$mean_diff < 0.7" | bc -l) )); then
+		if stat_between "$mean_diff" '' 0.7; then
 			echo "  seed=$seed  mean=$MEAN -> ok"
 		else
 			echo "  ✗ seed=$seed: mean=$MEAN vs center $neg_range_center (diff=$mean_diff, tolerance 0.7)" >&2
@@ -1623,9 +1651,9 @@ verycommon:100"
 	# similarly loose var bound) -- wide enough to absorb sampling noise at
 	# FAST's SAMPLE_SIZE=100, tight enough that a constant (var=0) or a
 	# near-constant stub cannot pass.
-	if (( $(echo "$EXP_MEAN > 0.125 && $EXP_MEAN < 0.5" | bc -l) )) && \
-	   (( $(echo "$EXP_VAR > 0.018 && $EXP_VAR < 0.19" | bc -l) )) && \
-	   (( $(echo "$EXP_MIN >= 0" | bc -l) )); then
+	if stat_between "$EXP_MEAN" 0.125 0.5 && \
+	   stat_between "$EXP_VAR" 0.018 0.19 && \
+	   stat_between "$EXP_MIN" 0 '' 1; then
 		echo "✓ --exponential test passed (mean=$EXP_MEAN, var=$EXP_VAR, min=$EXP_MIN)"
 	else
 		echo "✗ --exponential test failed (mean=$EXP_MEAN, var=$EXP_VAR, min=$EXP_MIN)" >&2
@@ -1652,8 +1680,8 @@ verycommon:100"
 
 	eval "$pois_stats"
 	# Poisson: mean ≈ λ, variance ≈ λ, all integers >= 0
-	if (( $(echo "$POIS_MEAN > 3 && $POIS_MEAN < 7" | bc -l) )) && \
-	   (( $(echo "$POIS_VAR > 3 && $POIS_VAR < 8" | bc -l) )) && \
+	if stat_between "$POIS_MEAN" 3 7 && \
+	   stat_between "$POIS_VAR" 3 8 && \
 	   [ "$NON_INT" -eq 0 ] && [ "$NEG" -eq 0 ]; then
 		echo "✓ --poisson test passed (mean=$POIS_MEAN, var=$POIS_VAR)"
 	else
@@ -1688,8 +1716,8 @@ verycommon:100"
 
 	eval "$ln_stats"
 	# Log of log-normal should be normal (mean≈0, stddev≈1 for standard params)
-	if (( $(echo "$LN_LOG_MEAN > -0.5 && $LN_LOG_MEAN < 0.5" | bc -l) )) && \
-	   (( $(echo "$LN_LOG_STDDEV > 0.7 && $LN_LOG_STDDEV < 1.3" | bc -l) )) && \
+	if stat_between "$LN_LOG_MEAN" -0.5 0.5 && \
+	   stat_between "$LN_LOG_STDDEV" 0.7 1.3 && \
 	   [ "$NEG" -eq 0 ]; then
 		echo "✓ --log-normal test passed (log_mean=$LN_LOG_MEAN, log_stddev=$LN_LOG_STDDEV)"
 	else
@@ -1714,7 +1742,7 @@ verycommon:100"
 
 	eval "$beta_stats"
 	# Beta(2,5) mean ≈ 0.286
-	if (( $(echo "$BETA_MEAN > 0.2 && $BETA_MEAN < 0.4" | bc -l) )) && \
+	if stat_between "$BETA_MEAN" 0.2 0.4 && \
 	   [ "$OUT_OF_RANGE" -eq 0 ]; then
 		echo "✓ --beta test passed (mean=$BETA_MEAN)"
 	else
@@ -1771,6 +1799,20 @@ verycommon:100"
 		(( fails++ ))
 	fi
 
+	(( tests++ ))
+	local pareto_packet zipf_packet zipf_singleton
+	pareto_packet=$(random --pareto=1.5 --scale 3 --seed 42 -c 1 --state-stdout 2>/dev/null)
+	zipf_packet=$(random --zipf 0.875 --ranks=1048576 --seed 42 -c 5 --state-stdout 2>/dev/null)
+	zipf_singleton=$(random --zipf --ranks 1 --seed 42 -c 2 --state-stdout 2>/dev/null)
+	if [[ "$pareto_packet" != $'5.404474804850782565\n'* ]] ||
+	   [[ "$pareto_packet" != *'"next_pos":"4","args":{"distribution":"pareto","count":"1","shape":"1.5","scale":"3"'* ]] ||
+	   [[ "$zipf_packet" != $'225713\n352\n157948\n250\n70857\n'* ]] ||
+	   [[ "$zipf_packet" != *'"next_pos":"140","args":{"distribution":"zipf","count":"5","shape":"0.875","ranks":"1048576"'* ]] ||
+	   [[ "$zipf_singleton" != $'1\n1\n'*'"next_pos":"0"'* ]]; then
+		echo "✗ Power-law values, parameter metadata, or rejection cursors diverged" >&2
+		(( fails++ ))
+	fi
+
 	# Test 44: Multiple distributions error
 	(( tests++ ))
 	echo "Testing multiple distributions error..."
@@ -1814,6 +1856,14 @@ verycommon:100"
 	}
 
 	# Test 45: --alpha must be positive
+	for bad_power_law in '--pareto=0.5' '--pareto --scale 1e-12' '--zipf=2.125' \
+		'--zipf=0.0625' '--zipf --ranks 1048577' '--zipf --ranks 2.25' '--ranks 2'; do
+		local power_args
+		read -r -a power_args <<<"$bad_power_law"
+		(( tests++ ))
+		assert_clean_cli_error "$bad_power_law is rejected cleanly" random "${power_args[@]}" -c 1 || (( fails++ ))
+	done
+
 	(( tests++ ))
 	echo "Testing --beta --alpha 0 is rejected cleanly..."
 	assert_clean_cli_error "--alpha 0 rejected cleanly" \

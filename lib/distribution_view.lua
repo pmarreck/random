@@ -258,6 +258,35 @@ local function weibull_curve(shape, scale, capacity)
 	return heights, capacity, mul(minimum, scale), mul(maximum, scale), false
 end
 
+local function pareto_curve(shape, scale, capacity)
+	assert(shape[1] > 0 and shape[2] >= 0 and shape[2] <= 20 and
+		scale[1] > 0 and scale[2] >= -20 and scale[2] <= 20,
+		"pareto parameters are outside the supported domain")
+	local end_ratio = exp(div(ln(fixed(100)), shape))
+	local spread, power = sub(end_ratio, ONE), add(shape, ONE)
+	local heights = {}
+	for i = 0, capacity - 1 do
+		local ratio = add(ONE, mul(spread, fraction(i, capacity - 1)))
+		heights[i + 1] = height(exp(neg(mul(power, ln(ratio)))))
+	end
+	return heights, capacity, scale, mul(scale, end_ratio), false
+end
+
+local function zipf_curve(shape, ranks, capacity)
+	local n = tonumber(fx.to_int_trunc(unpack(ranks)))
+	assert(n >= 1 and n <= 1048576 and cmp(ranks, fixed(n)) == 0 and
+		shape[1] > 0 and shape[2] >= -3 and cmp(shape, TWO) <= 0,
+		"zipf parameters are outside the supported domain")
+	if n == 1 then return {MAX_HEIGHT}, 1, ONE, ONE, true end
+	local count, heights = math.min(n, capacity), {}
+	local denominator = count - 1
+	for i = 0, count - 1 do
+		local rank = 1 + math.floor((i * (n - 1) + math.floor(denominator / 2)) / denominator)
+		heights[i + 1] = height(exp(neg(mul(shape, ln(fixed(rank))))))
+	end
+	return heights, count, ONE, ranks, n <= capacity
+end
+
 function M.curve(key, first, second, capacity)
 	assert(capacity >= 2 and capacity <= 4096, "distribution view capacity out of range")
 	if key == "normal" then return normal_curve(first, second, capacity) end
@@ -268,6 +297,8 @@ function M.curve(key, first, second, capacity)
 	if key == "beta" then return beta_curve(first, second, capacity) end
 	if key == "gamma" then return gamma_curve(first, second, capacity) end
 	if key == "weibull" then return weibull_curve(first, second, capacity) end
+	if key == "pareto" then return pareto_curve(first, second, capacity) end
+	if key == "zipf" then return zipf_curve(first, second, capacity) end
 	error("unknown distribution view: " .. tostring(key))
 end
 
@@ -295,6 +326,7 @@ local function line(canvas, x0, y0, x1, y1, color)
 end
 
 local function map_x(index, count, left, right)
+	if count <= 1 then return left end
 	return left + math.floor((index * (right - left) + math.floor((count - 1) / 2)) /
 		(count - 1))
 end
@@ -326,7 +358,7 @@ local function axis_legend(key, low, high)
 	local x = {}
 	for i = 0, 4 do x[i] = tick_label((4 - i) * a + i * b) end
 	local factor = scale == 0 and "" or ("; multiply x labels by 2^%d"):format(scale)
-	local kind = (key == "poisson" or key == "geometric") and "mass" or "density"
+	local kind = (key == "poisson" or key == "geometric" or key == "zipf") and "mass" or "density"
 	return ("Horizontal axis: %s to %s (ticks: %s, %s, %s)%s.\n" ..
 		"Vertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
 		:format(x[0], x[4], x[1], x[2], x[3], factor, kind)

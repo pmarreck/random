@@ -1,8 +1,8 @@
 #!/usr/bin/env luajit
 
--- Generate the embedded chart tables consumed by all four CLIs.
+-- Generate the embedded chart tables consumed by the CLI frontends.
 -- The plots are documentation, not RNG output, so host floating point is fine;
--- keeping one generator is what makes all four frontends byte-identical.
+-- keeping one generator is what makes the help charts byte-identical.
 
 local bit = require("bit")
 
@@ -75,6 +75,21 @@ local charts = {
 		parameters = "Default shape=2, scale=1; use --weibull[=K] and --scale.",
 		xmin = 0, xmax = 4,
 		value = function(x) return 2 * x * math.exp(-x*x) end,
+	},
+	{
+		key = "pareto",
+		title = "Pareto",
+		parameters = "Default shape=2, scale=1; use --pareto[=K] and --scale.",
+		xmin = 1, xmax = 10,
+		value = function(x) return x ^ -3 end,
+	},
+	{
+		key = "zipf",
+		title = "Zipf",
+		parameters = "Default exponent=1, ranks=1000; use --zipf[=S] and --ranks.",
+		xmin = 1, xmax = 1000,
+		mass = true,
+		value = function(x) return 1 / math.floor(x + 0.5) end,
 	},
 }
 
@@ -407,7 +422,7 @@ for _, chart in ipairs(charts) do
 	chart.axis = ("Horizontal axis: %g to %g (ticks: %g, %g, %g).\n" ..
 		"Vertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
 		:format(low, high, low + quarter, low + 2 * quarter, low + 3 * quarter,
-			chart.discrete and "mass" or "density")
+			(chart.discrete or chart.mass) and "mass" or "density")
 	chart.fallback = make_braille(chart)
 end
 
@@ -456,6 +471,7 @@ local function c_source()
 		normal = "DIST_NORMAL", exponential = "DIST_EXPONENTIAL",
 		poisson = "DIST_POISSON", log_normal = "DIST_LOG_NORMAL", beta = "DIST_BETA",
 		geometric = "DIST_GEOMETRIC", gamma = "DIST_GAMMA", weibull = "DIST_WEIBULL",
+		pareto = "DIST_PARETO", zipf = "DIST_ZIPF",
 	}
 	for _, chart in ipairs(charts) do
 		out[#out + 1] = "\t{"

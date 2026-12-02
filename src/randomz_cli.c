@@ -62,7 +62,9 @@ typedef enum distribution {
 	DIST_LOG_NORMAL,
 	DIST_BETA,
 	DIST_GAMMA,
-	DIST_WEIBULL
+	DIST_WEIBULL,
+	DIST_PARETO,
+	DIST_ZIPF
 } distribution;
 
 typedef enum chart_renderer {
@@ -127,6 +129,9 @@ typedef struct options {
 	bool alpha_set;
 	bool beta_set;
 	bool shape_set;
+	bool ranks_set;
+	uint32_t ranks;
+	randomz_zipf_plan zipf_plan;
 	randomz_fixed mean;
 	randomz_fixed stddev;
 	randomz_fixed rate;
@@ -493,6 +498,8 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --beta[=B]      Beta distribution; optional B replaces default beta 2");
 	puts("      --gamma[=K]     Gamma distribution; default shape 2, rate 1");
 	puts("      --weibull[=K]   Weibull distribution; default shape 2, scale 1");
+	puts("      --pareto[=K]    Pareto distribution; default shape 2, scale 1");
+	puts("      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000");
 	puts("");
 	puts("Stdin operations:");
 	puts("      --choose        Pick one random item from stdin");
@@ -521,7 +528,8 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --mean M        Set mean for normal/log-normal; Poisson lambda alias");
 	puts("      --stddev S      Set stddev for normal/log-normal");
 	puts("      --rate R        Set exponential or Gamma rate");
-	puts("      --scale S       Set Weibull scale");
+	puts("      --scale S       Set Weibull or Pareto scale");
+	puts("      --ranks N       Set the number of ranks for finite Zipf");
 	puts("      --lambda L      Set Poisson lambda (clearer alias for --mean)");
 	puts("      --probability P Set geometric success probability; accepts 1e-20 or 2^-100");
 	puts("      --alpha A       Set alpha for beta distribution");
@@ -582,6 +590,10 @@ static distribution help_distribution_from_args(int argc, char **argv)
 		} else if (strcmp(argv[i], "--weibull") == 0 ||
 			strncmp(argv[i], "--weibull=", 10) == 0) {
 			candidate = DIST_WEIBULL;
+		} else if (strcmp(argv[i], "--pareto") == 0 || strncmp(argv[i], "--pareto=", 9) == 0) {
+			candidate = DIST_PARETO;
+		} else if (strcmp(argv[i], "--zipf") == 0 || strncmp(argv[i], "--zipf=", 7) == 0) {
+			candidate = DIST_ZIPF;
 		}
 		if (candidate == DIST_UNIFORM) continue;
 		if (selected != DIST_UNIFORM && selected != candidate) return DIST_UNIFORM;
@@ -877,7 +889,7 @@ static int apply_state(options *opts, const char *range_literal)
 	}
 	static const char *const args_allowed[] = {"op", "distribution", "range", "count",
 		"mean", "stddev", "rate", "scale", "lambda", "alpha", "beta", "shape", "precision", "binary",
-		"encoding", "delim", "p"};
+		"encoding", "delim", "p", "ranks"};
 	for (size_t i = 0; i < args->member_count; ++i) {
 		if (!json_key_allowed(args->members[i].key, args_allowed,
 			sizeof(args_allowed) / sizeof(args_allowed[0]))) {
@@ -907,6 +919,8 @@ static int apply_state(options *opts, const char *range_literal)
 			else if (strcmp(dist, "beta") == 0) opts->dist = DIST_BETA;
 			else if (strcmp(dist, "gamma") == 0) opts->dist = DIST_GAMMA;
 			else if (strcmp(dist, "weibull") == 0) opts->dist = DIST_WEIBULL;
+			else if (strcmp(dist, "pareto") == 0) opts->dist = DIST_PARETO;
+			else if (strcmp(dist, "zipf") == 0) opts->dist = DIST_ZIPF;
 			else { print_error("state distribution is unsupported"); return 1; }
 			opts->dist_count = opts->dist == DIST_UNIFORM ? 0 : 1;
 		}
@@ -986,6 +1000,7 @@ static int apply_state(options *opts, const char *range_literal)
 		break;
 	case DIST_GAMMA:
 	case DIST_WEIBULL:
+	case DIST_PARETO:
 		fixed_error = inherit_fixed_state(args, "shape", &opts->shape_set, &opts->shape,
 			&opts->shape_text, error, sizeof(error)) ||
 			(opts->dist == DIST_GAMMA
@@ -993,6 +1008,22 @@ static int apply_state(options *opts, const char *range_literal)
 					&opts->rate_text, error, sizeof(error))
 				: inherit_fixed_state(args, "scale", &opts->scale_set, &opts->scale,
 					&opts->scale_text, error, sizeof(error)));
+		break;
+	case DIST_ZIPF:
+		fixed_error = inherit_fixed_state(args, "shape", &opts->shape_set, &opts->shape,
+			&opts->shape_text, error, sizeof(error));
+		if (!opts->ranks_set) {
+			int64_t ranks;
+			text = json_string(args, "ranks", false, error, sizeof(error));
+			if (text == &json_type_error_marker) { print_error(error); return 1; }
+			if (text != NULL) {
+				if (parse_safe_int(text, &ranks) != RANDOMZ_OK || ranks < 1 || ranks > 1048576) {
+					print_error("state ranks are invalid"); return 1;
+				}
+				opts->ranks_set = true;
+				opts->ranks = (uint32_t)ranks;
+			}
+		}
 		break;
 	case DIST_POISSON:
 		fixed_error = inherit_fixed_state(args, "mean", &opts->mean_set, &opts->mean,
@@ -1131,11 +1162,17 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			select_distribution(opts, DIST_LOG_NORMAL);
 		} else if (strcmp(arg, "--beta") == 0 || attached_option_value(arg, "--beta") != NULL ||
 			strcmp(arg, "--gamma") == 0 || attached_option_value(arg, "--gamma") != NULL ||
-			strcmp(arg, "--weibull") == 0 || attached_option_value(arg, "--weibull") != NULL) {
+			strcmp(arg, "--weibull") == 0 || attached_option_value(arg, "--weibull") != NULL ||
+			strcmp(arg, "--pareto") == 0 || attached_option_value(arg, "--pareto") != NULL ||
+			strcmp(arg, "--zipf") == 0 || attached_option_value(arg, "--zipf") != NULL) {
 			bool is_beta = strncmp(arg, "--beta", 6) == 0;
 			bool is_gamma = strncmp(arg, "--gamma", 7) == 0;
-			const char *flag = is_beta ? "--beta" : (is_gamma ? "--gamma" : "--weibull");
-			select_distribution(opts, is_beta ? DIST_BETA : (is_gamma ? DIST_GAMMA : DIST_WEIBULL));
+			bool is_weibull = strncmp(arg, "--weibull", 9) == 0;
+			bool is_pareto = strncmp(arg, "--pareto", 8) == 0;
+			const char *flag = is_beta ? "--beta" : is_gamma ? "--gamma" :
+				is_weibull ? "--weibull" : is_pareto ? "--pareto" : "--zipf";
+			select_distribution(opts, is_beta ? DIST_BETA : is_gamma ? DIST_GAMMA :
+				is_weibull ? DIST_WEIBULL : is_pareto ? DIST_PARETO : DIST_ZIPF);
 			value = attached_option_value(arg, flag);
 			if (value != NULL && *value == '\0') {
 				print_errorf("%s value must be a number", flag);
@@ -1377,6 +1414,16 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			}
 			opts->lambda_set = true;
 			opts->lambda_text = value;
+		} else if (strcmp(arg, "--ranks") == 0 || attached_option_value(arg, "--ranks") != NULL) {
+			const char *message = "--ranks must be a whole number in [1, 1048576]";
+			int64_t ranks;
+			value = attached_option_value(arg, "--ranks");
+			if (value == NULL && require_next(argc, argv, &i, message, &value)) return 1;
+			if (parse_safe_int(value, &ranks) != RANDOMZ_OK || ranks < 1 || ranks > 1048576) {
+				print_error(message); return 1;
+			}
+			opts->ranks_set = true;
+			opts->ranks = (uint32_t)ranks;
 		} else if (strcmp(arg, "--probability") == 0 || attached_option_value(arg, "--probability") != NULL) {
 			value = attached_option_value(arg, "--probability");
 			if (value == NULL && require_next(argc, argv, &i, "--probability requires a number", &value)) return 1;
@@ -1544,8 +1591,8 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		print_error("Gamma shape and rate must be in [2^-20, 2^21)");
 		return 1;
 	}
-	if (opts->scale_set && opts->dist != DIST_WEIBULL) {
-		print_error("--scale requires --weibull");
+	if (opts->scale_set && opts->dist != DIST_WEIBULL && opts->dist != DIST_PARETO) {
+		print_error("--scale requires --weibull or --pareto");
 		return 1;
 	}
 	if (opts->dist == DIST_WEIBULL &&
@@ -1553,6 +1600,20 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		 (opts->scale_set && (opts->scale.e < -20 || opts->scale.e > 20)))) {
 		print_error("Weibull shape must be in [2^-3, 2^21) and scale in [2^-20, 2^21)");
 		return 1;
+	}
+	if (opts->dist == DIST_PARETO &&
+		((opts->shape_set && (opts->shape.e < 0 || opts->shape.e > 20)) ||
+		 (opts->scale_set && (opts->scale.e < -20 || opts->scale.e > 20)))) {
+		print_error("Pareto shape must be in [1, 2^21) and scale in [2^-20, 2^21)");
+		return 1;
+	}
+	if (opts->ranks_set && opts->dist != DIST_ZIPF) {
+		print_error("--ranks requires --zipf"); return 1;
+	}
+	if (opts->dist == DIST_ZIPF && opts->shape_set &&
+		(opts->shape.e < -3 || opts->shape.e > 1 ||
+		 (opts->shape.e == 1 && opts->shape.m != randomz_fixed_from_int(2).m))) {
+		print_error("Zipf exponent must be in [1/8, 2]"); return 1;
 	}
 	if (opts->lambda_set && opts->dist != DIST_POISSON) {
 		print_error("--lambda requires --poisson");
@@ -1786,6 +1847,13 @@ static int generate_value(const options *opts, rng_source *source,
 		return randomz_weibull(source->fill, source->context,
 			opts->shape_set ? opts->shape : fixed_integer(2),
 			opts->scale_set ? opts->scale : fixed_integer(1), &value->fixed);
+	case DIST_PARETO:
+		value->is_fixed = true;
+		return randomz_pareto(source->fill, source->context,
+			opts->shape_set ? opts->shape : fixed_integer(2),
+			opts->scale_set ? opts->scale : fixed_integer(1), &value->fixed);
+	case DIST_ZIPF:
+		return randomz_zipf(source->fill, source->context, &opts->zipf_plan, &value->integer);
 	case DIST_NORMAL:
 		if (opts->mean_set || opts->stddev_set) {
 			randomz_fixed output;
@@ -2372,6 +2440,8 @@ static const char *distribution_name(distribution dist)
 	case DIST_BETA: return "beta";
 	case DIST_GAMMA: return "gamma";
 	case DIST_WEIBULL: return "weibull";
+	case DIST_PARETO: return "pareto";
+	case DIST_ZIPF: return "zipf";
 	case DIST_UNIFORM:
 	default: return "uniform";
 	}
@@ -2426,12 +2496,16 @@ static int write_metadata(const options *opts, const randomz_drbg *drbg,
 			} else if (opts->dist == DIST_GAMMA) {
 				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "2") ||
 					write_arg_string(stream, &first, "rate", opts->rate_text != NULL ? opts->rate_text : "1")) return 1;
-			} else if (opts->dist == DIST_WEIBULL) {
+			} else if (opts->dist == DIST_WEIBULL || opts->dist == DIST_PARETO) {
 				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "2") ||
 					write_arg_string(stream, &first, "scale", opts->scale_text != NULL ? opts->scale_text : "1")) return 1;
+			} else if (opts->dist == DIST_ZIPF) {
+				snprintf(number, sizeof(number), "%" PRIu32, opts->ranks_set ? opts->ranks : UINT32_C(1000));
+				if (write_arg_string(stream, &first, "shape", opts->shape_text != NULL ? opts->shape_text : "1") ||
+					write_arg_string(stream, &first, "ranks", number)) return 1;
 			}
 			if (!opts->binary_output && (opts->dist == DIST_EXPONENTIAL || opts->dist == DIST_LOG_NORMAL ||
-				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA || opts->dist == DIST_WEIBULL)) {
+				opts->dist == DIST_BETA || opts->dist == DIST_GAMMA || opts->dist == DIST_WEIBULL || opts->dist == DIST_PARETO)) {
 				snprintf(number, sizeof(number), "%zu", opts->precision);
 				if (write_arg_string(stream, &first, "precision", number)) return 1;
 			}
@@ -2477,6 +2551,8 @@ static randomz_distribution public_distribution(distribution dist)
 	case DIST_BETA: return RANDOMZ_DISTRIBUTION_BETA;
 	case DIST_GAMMA: return RANDOMZ_DISTRIBUTION_GAMMA;
 	case DIST_WEIBULL: return RANDOMZ_DISTRIBUTION_WEIBULL;
+	case DIST_PARETO: return RANDOMZ_DISTRIBUTION_PARETO;
+	case DIST_ZIPF: return RANDOMZ_DISTRIBUTION_ZIPF;
 	case DIST_UNIFORM:
 	default: return 0;
 	}
@@ -2528,9 +2604,15 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		second = opts->rate_set ? opts->rate : one;
 		break;
 	case DIST_WEIBULL:
-		title = "Weibull";
+	case DIST_PARETO:
+		title = opts->dist == DIST_WEIBULL ? "Weibull" : "Pareto";
 		first = opts->shape_set ? opts->shape : two;
 		second = opts->scale_set ? opts->scale : one;
+		break;
+	case DIST_ZIPF:
+		title = "Zipf";
+		first = opts->shape_set ? opts->shape : one;
+		second = fixed_integer(opts->ranks_set ? opts->ranks : 1000);
 		break;
 	case DIST_UNIFORM:
 	default:
@@ -2555,9 +2637,12 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 	} else if (opts->dist == DIST_GAMMA) {
 		printf("Parameters: shape=%s, rate=%s.\n", opts->shape_text != NULL ? opts->shape_text : "2",
 			opts->rate_text != NULL ? opts->rate_text : "1");
-	} else if (opts->dist == DIST_WEIBULL) {
+	} else if (opts->dist == DIST_WEIBULL || opts->dist == DIST_PARETO) {
 		printf("Parameters: shape=%s, scale=%s.\n", opts->shape_text != NULL ? opts->shape_text : "2",
 			opts->scale_text != NULL ? opts->scale_text : "1");
+	} else if (opts->dist == DIST_ZIPF) {
+		printf("Parameters: exponent=%s, ranks=%" PRIu32 ".\n",
+			opts->shape_text != NULL ? opts->shape_text : "1", opts->ranks_set ? opts->ranks : UINT32_C(1000));
 	} else {
 		printf("Parameters: alpha=%s, beta=%s.\n",
 			opts->alpha_text != NULL ? opts->alpha_text : "2",
@@ -2601,6 +2686,11 @@ int main(int argc, char **argv)
 	options opts;
 	if (parse_arguments(argc, argv, &opts) != 0) return 1;
 	if (opts.view) return print_distribution_view(argc, argv, &opts);
+	if (opts.dist == DIST_ZIPF && !(opts.choose || opts.shuffle || opts.weighted) &&
+		randomz_zipf_prepare(opts.shape_set ? opts.shape : fixed_integer(1),
+			opts.ranks_set ? opts.ranks : 1000, &opts.zipf_plan) != RANDOMZ_OK) {
+		print_error("could not prepare Zipf parameters"); return 1;
+	}
 
 	entropy_source entropy = {0};
 	randomz_drbg *drbg = &deterministic_state.state;

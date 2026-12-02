@@ -11,6 +11,7 @@ import random.Drbg
 import random.Chart
 import random.Batch
 import random.Selection
+import random.PowerLaws
 
 # The host supplies each requested byte chunk exactly once. Math, admission
 # and sampler control flow remain in the imported functional core.
@@ -110,6 +111,21 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 	}
 	if op == 11 return integer!(Draw.succeed(a.to_int_trunc()))
 	if op == 12 return integer!(Draw.from_try(a.round_to_int()))
+	if op == 31 {
+		plan = match PowerLaws.zipf_prepare(a, first) {
+			Ok(prepared) => prepared
+			Err(problem) => return status(problem)
+		}
+		ends = plan.zipf_ends()
+		var $index = 0.U64
+		for cumulative in ends {
+			$index = $index + 1
+			Host.item!(cumulative, $index - 1, $index)
+		}
+		return 0
+	}
+	if op == 32 return integer!(Draw.from_try(PowerLaws.zipf_from_ends(a, first, Host.weights!()))
+		.and_then(|plan| plan.zipf()))
 	if op == 16 {
 		places = first.to_u64_wrap()
 		if places > capacity or capacity - places < 3 return 4
@@ -136,6 +152,8 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 			6 => Chart.Kind.Geometric
 			7 => Chart.Kind.Gamma
 			8 => Chart.Kind.Weibull
+			9 => Chart.Kind.Pareto
+			10 => Chart.Kind.Zipf
 			_ => return 1
 		}
 		if capacity < 2 or capacity > 4096 return 1
@@ -158,6 +176,7 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 		5 => numeric!(Sampler.beta(a, b))
 		28 => numeric!(Sampler.gamma_with_rate(a, b))
 		29 => numeric!(Sampler.weibull(a, b))
+		30 => numeric!(PowerLaws.pareto(a, b))
 		8 => {
 			prepared = match Geometric.new(a) {
 				Ok(value) => value

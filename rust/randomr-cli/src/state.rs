@@ -72,7 +72,7 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				| "rate" | "scale"
 				| "lambda" | "p"
 				| "alpha" | "beta"
-				| "shape" | "precision"
+				| "shape" | "ranks" | "precision"
 				| "binary" | "encoding"
 				| "delim"
 		) {
@@ -102,6 +102,8 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				"beta" => Mode::Beta,
 				"gamma" => Mode::Gamma,
 				"weibull" => Mode::Weibull,
+				"pareto" => Mode::Pareto,
+				"zipf" => Mode::Zipf,
 				_ => return Err("state distribution is unsupported".to_owned()),
 			};
 			options.mode_count = usize::from(options.mode != Mode::Uniform);
@@ -194,9 +196,19 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				inherit_fixed(&mut options.shape, &mut args, "shape")?;
 				inherit_fixed(&mut options.rate, &mut args, "rate")?;
 			}
-			Mode::Weibull => {
+			Mode::Weibull | Mode::Pareto => {
 				inherit_fixed(&mut options.shape, &mut args, "shape")?;
 				inherit_fixed(&mut options.scale, &mut args, "scale")?;
+			}
+			Mode::Zipf => {
+				inherit_fixed(&mut options.shape, &mut args, "shape")?;
+				if options.ranks.is_none() {
+					if let Some(text) = take_optional_string(&mut args, "ranks")? {
+						options.ranks = Some(
+							crate::options::parse_ranks(&text).ok_or("state ranks are invalid")?,
+						);
+					}
+				}
 			}
 			Mode::Uniform => {}
 		}
