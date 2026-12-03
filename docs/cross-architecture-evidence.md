@@ -106,6 +106,14 @@ These are amd64 native-kernel results, not a full CLI differential matrix or
 evidence for Oracle Solaris itself. Zig 0.16's incomplete cross sysroots are
 why this package ships a native-link kit instead of prelinked executables.
 
+The initial native artifact shipped in `87bd660`. The updated kit from
+`0bb456a` passed the same checks on both guest kernels, including the newly
+extended C ABI consumer. Both guests also reproduced the eight frozen
+`--edge-biased -10..10` values and the `e50b0a6bca4c2672` output from the
+fixed five-d20 transcript and explicit `/dev/zero` entropy fixture. The
+updated `librandomz.a` SHA-256 was
+`3bebbf9d622cea777b9a7c588ff7dc17056eb857cd56e5143a1e69535f2176c2`.
+
 ## Rust extension (2026-08-11)
 
 `randomr` adds a third implementation rather than a wrapper around either
@@ -235,13 +243,17 @@ reflexivity cheerfully passed on a leg that had produced nothing. Both are now
 - **Only two executed architectures.** x86_64 and aarch64. No 32-bit, no big-endian,
   no RISC-V. The big-endian case is not merely untested: the controls'
   bit-extraction unions assert little-endianness and refuse to run.
-- **Only three Unix libcs** (glibc, musl, Apple libSystem). The Zig/C frontend
+- **The main differential matrix covers three Unix libcs** (glibc, musl,
+  Apple libSystem). The separate [native Unix kit checks](#zigc-native-dragonfly-and-illumos)
+  cover a narrower contract on DragonFly and OmniOS. The Zig/C frontend
   compiles for both x86_64 and ARM64 Windows. Windows x86_64 additionally runs
   under Wine in CI: its 131 raw deterministic bytes match the Lua oracle,
   `.exe` alias dispatch matches the explicit flag, true-random output has the
-  requested byte count, and binary stdout is not CRLF-expanded. Zig/C Windows
-  ARM64 runtime remains untested; its gate is compile plus PE-machine
-  validation. The separate Rust CLI has passed natively on Windows ARM64.
+  requested byte count, and binary stdout is not CRLF-expanded. Zig/C also
+  passed on a native Windows ARM64 kernel: the publication copy resolved its
+  adjacent DLL on a case-insensitive filesystem, and installed self-tests ran
+  on the copied executable ([native CI](https://github.com/pmarreck/random/actions/runs/47001222079)).
+  The separate Rust CLI has passed natively on Windows ARM64 as well.
 - **One LuaJIT revision.** Held fixed on purpose, so this says nothing about
   behavior across LuaJIT versions.
 - The `aarch64-darwin` leg is opt-in (`CROSS_ARCH_REMOTE=<host>`) and needs

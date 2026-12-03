@@ -2,45 +2,22 @@
 
 Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risks: [context](docs/plan_context/legacy_decisions.md).
 
-## Distribution charts
-
-
-## Canonical cross-platform build architecture
-
-
-## Event-addressed RNG investigation
-
-- [ ] Qualify the owner-approved library-only keyed-BLAKE3 event-addressed RNG with independent vectors, event-isolation controls, and benchmarks; keep noncryptographic sources as benchmark comparators only (context: docs/plan_context/bend2_evaluation.md#proposed-v1).
-
-## Platform coverage
-
-- [x] Execute native Zig Windows ARM64 copy publication, adjacent DLL placement, seeded and OS entropy draws, and all 96 installed self-tests on a case-insensitive filesystem (commit 0f5890a; GitHub Actions run 46984950612; done 2026-12-02 17:31 EST).
-- [x] Qualify separate official Roc CLI, FFI and source packages on macOS ARM64; 106 shared self-tests, 223 CLI differentials and independent static/shared C ABI and source consumers passed (this change; done 2026-12-02 18:11 EST). Linux ARM64 passed at 78dde45 (run 46978398521).
-- [x] Link and execute the Nix amd64 kit natively on OmniOS r151060 and DragonFly 6.4.2 under QEMU/KVM; C ABI, frozen stream, fresh OS entropy, and explicit EOF checks passed (this change; done 2026-12-02 17:57 EST). Oracle Solaris itself was not tested.
-
 ## Post-shipment distribution enhancements
 
-- [x] Expose `--gamma` across all six backends, reusing the Marsaglia-Tsang sampler with no beta stream change; cover exact cursor parity, charts, analytic CDF checks and benchmarks (this change; done 2026-12-01 19:02 EST).
-- [x] Add `--weibull` for lifetime and latency models across six backends, with a four-byte draw, shape/scale charts and analytic CDF checks (this change; done 2026-12-02 15:43 EST).
-- [x] Add `--pareto` and discrete `--zipf` across all six backends; 52 suites, 3,048 continuation checks, 50,000 samples per parameter set, and benchmark digest parity passed (commit 0f5890a; done 2026-12-02 17:25 EST).
-- [x] Add discrete `--binomial` with exact endpoint behavior across all six backends; full 53-suite gate, independent CDF checks and benchmark digests passed (commit a65b505; done 2026-12-02 17:54 EST).
-- [x] Add `--cauchy` and `--student-t` across all six backends; full 53-suite gate, 3,516 continuation checks, independent CDF checks and benchmark digests passed (commit a65b505; done 2026-12-02 17:54 EST).
-- [ ] Add fuzzing-oriented `--edge-biased` integers concentrated on zero, ±1, both bounds, powers of two, and powers-of-two ±1.
-- [ ] Add fuzzing-oriented `--log-uniform` sizes spanning orders of magnitude.
-- [ ] Require LuaJIT-first contracts, frozen byte consumption, library/FFI and shared CLI differentials, `./stats`, and `./bm` coverage for each new distribution in every implementation.
+- [x] Add discrete `--log-uniform` with reciprocal integer masses across all six backends; freeze clipped-range rejection and cursor order, including wide ranges and byte-free singletons (commit 0bb456a; done 2026-12-02 19:38 EST).
+- [x] Require LuaJIT-first contracts, frozen byte consumption, library/FFI and shared CLI differentials, `./stats`, and `./bm` for the distribution additions; 56 suites, 3,906 continuation checks, 50,000 draws per shape and 23 matching benchmark digests (commit 0bb456a; done 2026-12-02 19:38 EST).
 
 ## Post-shipment physical entropy
 
-- [ ] Add interactive `--dice MdN` entropy supplementation using the contract in `docs/specs/2026-08-06-dice-entropy-design.md`. Default mode combines 32 OS-CSPRNG bytes and the canonically framed roll sequence through a domain-separated BLAKE3 derivation, prints the resulting replay seed, and fails if the OS source fails rather than silently downgrading.
-- [ ] Support ordered sequential entry (or a color/position order chosen before rolling) as the recommended mode. Offer explicit unordered entry only by sorting and reporting its lower conservative min-entropy; never credit it with the ordered `M*log2(N)` estimate.
-- [ ] Keep secret roll transcripts out of argv, shell history, and process listings: prompt through the controlling terminal, with an explicit file source for automation/tests. Require exact count/range validation, predeclared cocked/off-table reroll rules, and no selective rerolls.
-- [ ] Make dice-only operation a conspicuous explicit mode, require at least 256 bits of conservative nominal min-entropy, and distinguish its framed input from OS-plus-dice mode. Hashing and the DRBG KDF must never be described as creating entropy.
+- [x] Add interactive `--dice MdN` in LuaJIT, Zig/C and Rust; mix exact roll transcripts with 32 fresh OS bytes, emit a replayable seed, and fail closed on OS entropy refusal (context: docs/specs/2026-08-06-dice-entropy-design.md; commit 0bb456a; done 2026-12-02 19:38 EST).
+- [x] Recommend ordered dice entry; sort only on explicit `--dice-unordered` and report the lower conservative multiset min-entropy bound, verified by independent framing and ordering tests (commit 0bb456a; done 2026-12-02 19:38 EST).
+- [x] Read dice transcripts from the controlling terminal or explicit `--dice-source`, with exact validation and guidance on predeclared rerolls; the shared pseudo-terminal test preserves stdin for selection (commit 0bb456a; done 2026-12-02 19:38 EST).
+- [x] Require at least 256 conservative nominal bits for explicit `--dice-only`; use distinct KDF framing, warn that no OS entropy was used, and independently verify admission and replay (commit 0bb456a; done 2026-12-02 19:38 EST).
 
 ## Integration and maintenance
 
-- [ ] Qualify a coordinated Rust 1.100.x Nix toolchain update when scheduled; prefer 1.100.1 over 1.100.0, match the official Windows ARM64 compiler and both standard libraries, preserve MSRV and Kani pin, and run format/lint, full tests, external consumers and target checks.
-- [ ] Specify and add parameterized bounded-integer, sparse distinct, checked u64 geometric and weighted-index consumer APIs with Zig-native entrypoints and construction IDs (context: docs/plan_context/consumer_sampling.md).
-- [x] Close the output pacing investigation without a flag by owner decision; pipe backpressure controls delivery and slowing reads adds no entropy or statistical quality (done 2026-12-02 17:37 EST).
+- [x] Qualify pinned Rust 1.100.1 with matching official host/target libraries; retain 1.97.1 MSRV and the Kani pin. Formatting, installed consumers, 56 suites, Windows and macOS ARM64 runtime, Windows benchmark accounting, BSD cross-linking and WASI passed (commits 87bd660 and 0bb456a; GitHub Actions run 47004948649; done 2026-12-02 19:41 EST).
+- [x] Publish parameterized bounded-integer, sparse distinct, checked u64 geometric and weighted-index Zig consumer APIs with construction IDs; independent installed consumers check values, cursors and error distinctions (context: docs/plan_context/consumer_sampling.md; commit 0bb456a; done 2026-12-02 19:38 EST).
 
 ## Formal verification
 
