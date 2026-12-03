@@ -14,7 +14,8 @@ fails=0
 checks=0
 labels=(luajit zig rust lean)
 include_roc=0
-if [ "$(uname -s)" = Linux ] || [ -n "${ZIGGURAT_TEST_ROC_CLI:-}" ]; then
+source "$root/tests/roc_native_setup.sh"
+if roc_native_host_supported || [ -n "${ZIGGURAT_TEST_ROC_CLI:-}" ]; then
 	include_roc=1
 	labels+=(roc)
 fi
@@ -104,7 +105,6 @@ if [ -z "${ZIGGURAT_TEST_LEAN_CLI:-}" ]; then
 	if [ "$?" -ne 0 ]; then fail "Lean build: $report"; exit 1; fi
 fi
 if [ "$include_roc" -eq 1 ] && [ -z "${ZIGGURAT_TEST_ROC_CLI:-}" ]; then
-	source "$root/tests/roc_native_setup.sh"
 	report="$(roc_native_setup 2>&1)"
 	if [ "$?" -ne 0 ]; then fail "Roc build: $report"; exit 1; fi
 fi

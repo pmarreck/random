@@ -1,47 +1,14 @@
-{ pkgs, source, cargoDeps }:
+{ pkgs, source, cargoDeps, toolchain, rustVersion }:
 let
-	version = "1.97.1";
 	target = "aarch64-pc-windows-gnullvm";
-	# This is the same published target and Zig linker as the standalone
-	# Windows ARM64 gate, without a rustup download during a sandboxed build.
-	components = {
-		"rust-std-${target}" = "1079377ea603055be2430d342f5ac4cc7b4eb60f9144c41c7e414ec465d7d61e";
-		rust-std-x86_64-unknown-linux-gnu = "1c1e704ae80126b7de34f72ea2825f7fd01736dec20732faed47374b95282fba";
-	};
-	archives = pkgs.lib.mapAttrs (component: sha256: pkgs.fetchurl {
-		url = "https://static.rust-lang.org/dist/${builtins.replaceStrings [ "rust-std-" ] [ "rust-std-${version}-" ] component}.tar.xz";
-		inherit sha256;
-	}) components;
-	toolchain = pkgs.stdenvNoCC.mkDerivation {
-		pname = "random-rust-windows-arm64-toolchain";
-		inherit version;
-		src = pkgs.fetchurl {
-			url = "https://static.rust-lang.org/dist/rustc-${version}-x86_64-unknown-linux-gnu.tar.xz";
-			sha256 = "9819d0a32d56bd339585319c80260e332779f5541fd66838ab7e016d6c814819";
-		};
-		nativeBuildInputs = [ pkgs.autoPatchelfHook ];
-		buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.zlib pkgs.libxml2 ];
-		dontBuild = true;
-		dontStrip = true;
-		installPhase = ''
-			runHook preInstall
-			bash install.sh --prefix="$out" --disable-ldconfig
-			${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (component: archive: ''
-				tar -xf ${archive} -C "$TMPDIR"
-				bash "$TMPDIR/${builtins.replaceStrings [ "rust-std-" ] [ "rust-std-${version}-" ] component}/install.sh" \
-				  --prefix="$out" --disable-ldconfig
-			'') archives)}
-			runHook postInstall
-		'';
-	};
-in assert pkgs.rustc.version == version;
+in
 pkgs.stdenv.mkDerivation {
 	pname = "random-rust-mswin-arm64";
 	version = "0.4.0";
 	src = source;
 	inherit cargoDeps;
 	strictDeps = true;
-	nativeBuildInputs = [ pkgs.cargo pkgs.rustPlatform.cargoSetupHook pkgs.zig_0_16 ];
+	nativeBuildInputs = [ toolchain pkgs.rustPlatform.cargoSetupHook pkgs.zig_0_16 ];
 	dontStrip = true;
 	dontPatchELF = true;
 	buildPhase = ''
@@ -58,6 +25,9 @@ pkgs.stdenv.mkDerivation {
 		# libraries from the same published release, including host build scripts.
 		export RUSTC=${toolchain}/bin/rustc
 		export RUSTDOC=${toolchain}/bin/rustdoc
+		test "$(cargo --version | cut -d' ' -f2)" = "${rustVersion}"
+		test "$(rustc --version | cut -d' ' -f2)" = "${rustVersion}"
+		test -d "$(rustc --print target-libdir --target "${target}")"
 		cargo build --frozen --release -p randomr-cli --target ${target}
 		runHook postBuild
 	'';
@@ -68,7 +38,7 @@ pkgs.stdenv.mkDerivation {
 		  install -m755 target/${target}/release/randomr.exe "$out/bin/$command.exe"
 		done
 		install -m644 LICENSE "$out/share/licenses/random-rust/LICENSE"
-		cp -R ${toolchain}/share/doc/rust "$out/share/licenses/random-rust/rust-toolchain"
+		cp -LR ${toolchain}/share/doc/rust "$out/share/licenses/random-rust/rust-toolchain"
 		runHook postInstall
 	'';
 	doInstallCheck = true;

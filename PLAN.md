@@ -4,31 +4,27 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 ## Distribution charts
 
-- [x] Add a near-top distribution chart help section with runnable default-help and customized --view examples across all CLI frontends (commit 3edfc5e; done 2026-12-01 13:37 EST).
-- [x] Label actual distribution chart axis bounds and mark readable tick intervals across UTF-8, Kitty and Sixel; keep sampler bytes and shared CLI acceptance unchanged (commit 3edfc5e; done 2026-12-01 13:37 EST).
 
 ## Canonical cross-platform build architecture
 
 
 ## Event-addressed RNG investigation
 
-- [ ] Decide whether to qualify the proposed keyed-BLAKE3 library experiment or defer it; keep noncryptographic sources as test comparators pending a separate decision (context: docs/plan_context/bend2_evaluation.md#proposed-v1).
+- [ ] Qualify the owner-approved library-only keyed-BLAKE3 event-addressed RNG with independent vectors, event-isolation controls, and benchmarks; keep noncryptographic sources as benchmark comparators only (context: docs/plan_context/bend2_evaluation.md#proposed-v1).
 
 ## Platform coverage
 
-- [x] Execute native macOS ARM64 and Windows AMD64 publication and resource lookup, including Windows copy/DLL adjacency on a case-insensitive filesystem; 86 installed CLI tests passed on each (commit 688890e; done 2026-12-01 13:39 EST).
-- [ ] Execute native Windows ARM64 copy publication, DLL placement and installed self-tests; cross-build evidence is not native execution.
-- [ ] Extend official Roc packaging beyond Linux and execute the installed CLI/C ABI there; native Linux ARM64 CLI/C ABI passed at 78dde45 (GitHub Actions run 46978398521).
-- [ ] Produce and execute Solaris/illumos and DragonFly artifacts before claiming runtime support; source selectors alone are not execution evidence.
-- [x] Build and measure equivalent Zig/Rust WASI probes. Answer: Rust led on bulk DRBG bytes, Zig led on the measured nonlinear samplers and had the smaller probe; retain the existing Zig reactor (context: docs/plan_context/wasi_comparison.md; commit 6084bf8; done 2026-12-01 14:07 EST).
+- [x] Execute native Zig Windows ARM64 copy publication, adjacent DLL placement, seeded and OS entropy draws, and all 96 installed self-tests on a case-insensitive filesystem (commit 0f5890a; GitHub Actions run 46984950612; done 2026-12-02 17:31 EST).
+- [x] Qualify separate official Roc CLI, FFI and source packages on macOS ARM64; 106 shared self-tests, 223 CLI differentials and independent static/shared C ABI and source consumers passed (this change; done 2026-12-02 18:11 EST). Linux ARM64 passed at 78dde45 (run 46978398521).
+- [x] Link and execute the Nix amd64 kit natively on OmniOS r151060 and DragonFly 6.4.2 under QEMU/KVM; C ABI, frozen stream, fresh OS entropy, and explicit EOF checks passed (this change; done 2026-12-02 17:57 EST). Oracle Solaris itself was not tested.
 
 ## Post-shipment distribution enhancements
 
 - [x] Expose `--gamma` across all six backends, reusing the Marsaglia-Tsang sampler with no beta stream change; cover exact cursor parity, charts, analytic CDF checks and benchmarks (this change; done 2026-12-01 19:02 EST).
 - [x] Add `--weibull` for lifetime and latency models across six backends, with a four-byte draw, shape/scale charts and analytic CDF checks (this change; done 2026-12-02 15:43 EST).
 - [x] Add `--pareto` and discrete `--zipf` across all six backends; 52 suites, 3,048 continuation checks, 50,000 samples per parameter set, and benchmark digest parity passed (commit 0f5890a; done 2026-12-02 17:25 EST).
-- [ ] Add discrete `--binomial` count distributions.
-- [ ] Add outlier-heavy `--cauchy` and `--student-t` distributions.
+- [x] Add discrete `--binomial` with exact endpoint behavior across all six backends; full 53-suite gate, independent CDF checks and benchmark digests passed (commit a65b505; done 2026-12-02 17:54 EST).
+- [x] Add `--cauchy` and `--student-t` across all six backends; full 53-suite gate, 3,516 continuation checks, independent CDF checks and benchmark digests passed (commit a65b505; done 2026-12-02 17:54 EST).
 - [ ] Add fuzzing-oriented `--edge-biased` integers concentrated on zero, ±1, both bounds, powers of two, and powers-of-two ±1.
 - [ ] Add fuzzing-oriented `--log-uniform` sizes spanning orders of magnitude.
 - [ ] Require LuaJIT-first contracts, frozen byte consumption, library/FFI and shared CLI differentials, `./stats`, and `./bm` coverage for each new distribution in every implementation.
@@ -44,9 +40,7 @@ Completed work: [log](docs/PLAN_LOG.md). Historical directives and deferred risk
 
 - [ ] Qualify a coordinated Rust 1.100.x Nix toolchain update when scheduled; prefer 1.100.1 over 1.100.0, match the official Windows ARM64 compiler and both standard libraries, preserve MSRV and Kani pin, and run format/lint, full tests, external consumers and target checks.
 - [ ] Specify and add parameterized bounded-integer, sparse distinct, checked u64 geometric and weighted-index consumer APIs with Zig-native entrypoints and construction IDs (context: docs/plan_context/consumer_sampling.md).
-- [x] Deliver the password-generator entropy assessment. Answer: use the canonical Zig-backed `random --true-random --count 1 "0...$dictionary_size"`; the sampler rejects biased tail words and fails on partial-source EOF, with fork/OS caveats documented (context: docs/plan_context/legacy_decisions.md#password-generator-entropy-assessment; commit 5e83cd3; done 2026-12-01 14:05 EST).
-- [x] Remove the temporary LuaJIT override now that locked nixpkgs uses verified fixed revision 1edc3e5; enforce the minimum roll, identical cross-architecture source, and actual packaged interpreter/mitigation state (this change; done 2026-12-01 14:35 EST; context: docs/luajit-1499-pin-investigation.md).
-- [ ] Consider optional I/O-edge output pacing without changing sampled values or claiming improved entropy/statistical quality.
+- [x] Close the output pacing investigation without a flag by owner decision; pipe backpressure controls delivery and slowing reads adds no entropy or statistical quality (done 2026-12-02 17:37 EST).
 
 ## Formal verification
 

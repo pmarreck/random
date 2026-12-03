@@ -18,13 +18,18 @@ jobs:
         with:
           version: 0.16.0
       - name: Cross-link distributed Rust BSD targets
-        run: RANDOMR_RUST_TOOLCHAIN=1.97.1 tests/randomr_bsd_targets
+        run: tests/randomr_bsd_targets
       - name: Cross-link Windows ARM64 through the license-free Zig toolchain
-        run: RANDOMR_RUST_TOOLCHAIN=1.97.1 tests/randomr_windows_arm64
+        run: tests/randomr_windows_arm64
       - name: Check the pure core for WASI
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --target wasm32-wasip1
-          cargo +1.97.1 check --locked -p randomr --no-default-features --target wasm32-wasip1
+          version=$(<rust/toolchain-version)
+          rustup toolchain install "$version" --profile minimal --target wasm32-wasip1
+          cargo "+$version" check --locked -p randomr --no-default-features --target wasm32-wasip1
+      - name: Keep the workspace-compatible Rust MSRV
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          cargo +1.97.1 check --locked --workspace --all-targets
 
   windows-arm64:
     runs-on: windows-11-arm
@@ -33,11 +38,14 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install pinned Rust
-        run: rustup toolchain install 1.97.1 --profile minimal
+        shell: bash
+        run: rustup toolchain install "$(<rust/toolchain-version)" --profile minimal
       - name: Test and build
+        shell: bash
         run: |
-          cargo +1.97.1 test --locked --workspace
-          cargo +1.97.1 build --locked --release -p randomr-cli
+          version=$(<rust/toolchain-version)
+          cargo "+$version" test --locked --workspace
+          cargo "+$version" build --locked --release -p randomr-cli
       - name: Prove native architecture and deterministic runtime
         shell: pwsh
         run: |
@@ -86,11 +94,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install pinned Rust
-        run: rustup toolchain install 1.97.1 --profile minimal
+        shell: bash
+        run: rustup toolchain install "$(<rust/toolchain-version)" --profile minimal
       - name: Test and build
+        shell: bash
         run: |
-          cargo +1.97.1 test --locked --workspace
-          cargo +1.97.1 build --locked --release -p randomr-cli
+          version=$(<rust/toolchain-version)
+          cargo "+$version" test --locked --workspace
+          cargo "+$version" build --locked --release -p randomr-cli
       - name: Prove native architecture and deterministic runtime
         run: |
           test "$(uname -m)" = arm64

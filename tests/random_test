@@ -127,6 +127,11 @@ test_random() {
 		Darwin) about_pf_os=macos ;;
 		Linux) about_pf_os=linux ;;
 		MINGW*|MSYS*|CYGWIN*|Windows_NT) about_pf_os=mswin ;;
+		FreeBSD) about_pf_os=freebsd ;;
+		NetBSD) about_pf_os=netbsd ;;
+		OpenBSD) about_pf_os=openbsd ;;
+		DragonFly) about_pf_os=dragonfly ;;
+		SunOS) about_pf_os=sunos ;;
 		*) about_pf_os=unknown ;;
 	esac
 	case "$about_machine" in
@@ -139,8 +144,9 @@ test_random() {
 	if [ "$about_machine" != invalid-pe ] && [ -n "$about_output" ] && [ "$about_lines" -eq 1 ] && [ "$about_a_output" = "$about_output" ] && \
 	   [ "$about_conflict" = "$about_output" ] && \
 	   [[ "$about_output" =~ (^|[[:space:]])PF=$about_pf_os-$about_pf_arch([[:space:]]|$) ]] && \
-	   { [[ "$about_pf_os" == macos && "$about_output" != *VARIANT=* ]] || \
-	     [[ "$about_pf_os" != macos && "$about_output" =~ (^|[[:space:]])VARIANT=(gnu|musl)([[:space:]]|$) ]]; } && \
+	   { [[ "$about_pf_os" != linux && "$about_pf_os" != mswin && "$about_output" != *VARIANT=* ]] || \
+	     [[ ( "$about_pf_os" == linux || "$about_pf_os" == mswin ) &&
+	         "$about_output" =~ (^|[[:space:]])VARIANT=(gnu|musl)([[:space:]]|$) ]]; } && \
 	   [[ "$about_output" == *"$about_os"* ]] && [[ "$about_output" == *"$about_arch"* ]] && \
 	   [[ "$about_output" =~ v[0-9]+\.[0-9]+ ]] && \
 	   [[ "$about_output" == *"CSPRNG"* ]] && \

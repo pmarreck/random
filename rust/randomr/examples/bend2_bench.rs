@@ -133,10 +133,9 @@ fn main() {
 		"benchmark requires optimized release"
 	);
 	let args: Vec<String> = std::env::args().collect();
-	assert_eq!(
-		args.len(),
-		8,
-		"kind size repeats batch-checksum first-checksum warm-checksum seed required"
+	assert!(
+		matches!(args.len(), 8 | 10),
+		"kind size repeats batch-checksum first-checksum warm-checksum seed [copies batch-position] required"
 	);
 	let kind: u32 = args[1].parse().unwrap();
 	let n: usize = args[2].parse().unwrap();
@@ -146,6 +145,15 @@ fn main() {
 	let first: u32 = args[5].parse().unwrap();
 	let warm: u32 = args[6].parse().unwrap();
 	let seed: u32 = args[7].parse().unwrap();
+	// Optional CI timer smoke control, not used by benchmark campaigns.
+	let (copies, batch_position) = if args.len() == 10 {
+		let copies = args[8].parse::<u32>().unwrap();
+		assert!(!oracle && repeats > 0 && (2..=1024).contains(&copies));
+		(copies, Some(args[9].parse::<u64>().unwrap()))
+	} else {
+		(1, None)
+	};
+	let iterations = copies.checked_mul(repeats).unwrap();
 	assert!(
 		kind <= 11
 			&& (1..=8192).contains(&n)
@@ -187,16 +195,31 @@ fn main() {
 	for sample in 0..7 {
 		let w0 = clock(libc::CLOCK_MONOTONIC);
 		let c0 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
+		// Each copy starts at zero and must reproduce the independent checksum
+		// and cursor. Do not stretch a failed sample by retrying its timer.
+		if let Some(position) = batch_position {
+			for _ in 1..copies {
+				assert_eq!(
+					batch(&mut source, &params, kind, n, &mut out, repeats),
+					expected,
+					"incorrect timed work"
+				);
+				assert_eq!(source.position(), position, "incorrect timed cursor");
+			}
+		}
 		let result = batch(&mut source, &params, kind, n, &mut out, repeats);
 		let c1 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
 		let w1 = clock(libc::CLOCK_MONOTONIC);
 		assert_eq!(result, expected, "incorrect timed work");
+		if let Some(position) = batch_position {
+			assert_eq!(source.position(), position, "incorrect timed cursor");
+		}
 		assert!(
 			c1 > c0 && w1 > w0,
 			"invalid clock interval: kind={kind} size={n} repeats={repeats} sample={sample} cpu={c0}..{c1} wall={w0}..{w1}"
 		);
-		cpu[sample] = (c1 - c0) / u64::from(repeats);
-		wall[sample] = (w1 - w0) / u64::from(repeats);
+		cpu[sample] = (c1 - c0) / u64::from(iterations);
+		wall[sample] = (w1 - w0) / u64::from(iterations);
 		assert!(cpu[sample] > 0 && wall[sample] > 0);
 	}
 	let status =
@@ -212,6 +235,6 @@ fn main() {
 	assert!(rss_bytes > 0);
 	let position = source.position();
 	println!(
-		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"optimized\",\"backend_build_mode\":\"Release\",\"allocator_coverage\":\"caller-owned output buffer; allocation counters unavailable; supplemental high-water RSS only\",\"rss_method\":\"Linux /proc/self/status VmHWM; supplemental approximate post-exec high water\",\"iterations\":{repeats},\"position\":\"{position}\",\"peak_rss_bytes\":{rss_bytes},\"rows\":[{{\"size\":{n},\"samples\":{{\"cpu_ns\":{cpu:?},\"wall_ns\":{wall:?}}}}}]}}"
+		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"optimized\",\"backend_build_mode\":\"Release\",\"allocator_coverage\":\"caller-owned output buffer; allocation counters unavailable; supplemental high-water RSS only\",\"rss_method\":\"Linux /proc/self/status VmHWM; supplemental approximate post-exec high water\",\"iterations\":{iterations},\"position\":\"{position}\",\"peak_rss_bytes\":{rss_bytes},\"rows\":[{{\"size\":{n},\"samples\":{{\"cpu_ns\":{cpu:?},\"wall_ns\":{wall:?}}}}}]}}"
 	);
 }

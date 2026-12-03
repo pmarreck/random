@@ -481,7 +481,8 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 			options.mode,
 			Mode::Exponential
 				| Mode::LogNormal
-				| Mode::Beta | Mode::Gamma
+				| Mode::Beta
+				| Mode::Gamma
 				| Mode::Weibull
 				| Mode::Pareto
 				| Mode::Cauchy

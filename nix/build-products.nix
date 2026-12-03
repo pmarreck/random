@@ -111,7 +111,7 @@ let
 		rust = [ "linux-amd64" "linux-arm64" "macos-arm64" "mswin-amd64" "mswin-arm64" ];
 		luajit = [ "linux-amd64" "linux-arm64" "macos-arm64" ];
 		lean = [ "linux-amd64" "linux-arm64" "macos-arm64" ];
-		roc = [ "linux-amd64" "linux-arm64" ];
+		roc = [ "linux-amd64" "linux-arm64" "macos-arm64" ];
 		bend = [ "linux-amd64" "linux-arm64" "macos-arm64" ];
 	};
 	languageProducts = lib.listToAttrs (lib.concatMap (impl: map (pf: {

@@ -97,6 +97,11 @@ pub fn build(b: *std.Build) void {
     library_step.dependOn(&install_randomz_lib.step);
     library_step.dependOn(&install_randomz_shared.step);
     library_step.dependOn(&install_randomz_header.step);
+    // Native-link kits use a pure object archive without needing Zig's
+    // shared-object linker/sysroot for the eventual Unix platform.
+    const archive_step = b.step("archive", "Install only the pure C ABI archive and header");
+    archive_step.dependOn(&install_randomz_lib.step);
+    archive_step.dependOn(&install_randomz_header.step);
     b.installFile("LICENSE", "share/licenses/random/LICENSE");
     b.installFile("tests/random_test", "tests/random_test");
     b.installFile("tests/cli_test_setup.sh", "tests/cli_test_setup.sh");

@@ -1,4 +1,23 @@
 #!/usr/bin/env bash
 # Cargo linker adapter for Rust's aarch64-pc-windows-gnullvm target.
 export RANDOMR_ZIG_TARGET=aarch64-windows-gnu
-exec "$(dirname "$0")/zig-rust-linker" "$@"
+args=()
+unwind=0
+for argument in "$@"; do
+	case "$argument" in
+		-lsynchronization)
+			# Microsoft's SDK uses Synchronization.lib for WaitOnAddress
+			# and WakeByAddress*. Zig supplies the same documented API-set
+			# exports under the actual import-DLL name.
+			args+=(-lapi-ms-win-core-synch-l1-2-0)
+			;;
+		--unwindlib=libunwind)
+			# For MinGW, Zig does not inject the archive from this clang
+			# option. Request its bundled SEH unwinder as a library.
+			unwind=1
+			;;
+		*) args+=("$argument") ;;
+	esac
+done
+if [ "$unwind" -eq 1 ]; then args+=(-lunwind); fi
+exec "$(dirname "$0")/zig-rust-linker" "${args[@]}"

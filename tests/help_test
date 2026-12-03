@@ -17,8 +17,8 @@ rust_target="$(cd "$root" && cargo metadata --no-deps --format-version 1 |
 rust_cli="${HELP_TEST_RUST_CLI:-$rust_target/release/randomr}"
 lean_cli="${HELP_TEST_LEAN_CLI:-$RANDOM_TEST_LEAN_OUT/bin/randoml}"
 roc_cli="${HELP_TEST_ROC_CLI:-}"
-if [ -z "$roc_cli" ] && [ "$(uname -s)" = Linux ]; then
-	source "$root/tests/roc_native_setup.sh"
+source "$root/tests/roc_native_setup.sh"
+if [ -z "$roc_cli" ] && roc_native_host_supported; then
 	roc_native_setup || exit 1
 	roc_cli="$RANDOM_ROC_NATIVE_DIR/bin/randomroc"
 fi

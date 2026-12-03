@@ -34,12 +34,18 @@ platform ""
 			inputs: ["libhost.a", app],
 			output: Archive,
 		},
+		arm64mac: {
+			inputs: ["libhost.a", app],
+			output: Archive,
+		},
 	}
 
 import Host
 
-run_for_host! : U8, I64, I32, I64, I32, I64, I64, U64 => U8
-run_for_host! = |op, am, ae, bm, be, first, last, capacity| run!(op, am, ae, bm, be, first, last, capacity)
+# Use an entire C int at the ABI boundary, not the platform-dependent
+# unspecified upper bits of a narrow native result register.
+run_for_host! : U8, I64, I32, I64, I32, I64, I64, U64 => I32
+run_for_host! = |op, am, ae, bm, be, first, last, capacity| run!(op, am, ae, bm, be, first, last, capacity).to_i32()
 
 fresh_bytes : U64 -> List(U8)
 fresh_bytes = |count| List.repeat(0.U8, count)

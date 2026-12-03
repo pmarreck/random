@@ -4,7 +4,7 @@
     .minimum_zig_version = "0.16.0",
 	.fingerprint = 0x5ecb72bb588d1c70,
     .dependencies = .{
-        .random = .{ .path = "random" },
+        .random = .{ .path = "../../.." },
     },
     .paths = .{
         "build.zig",

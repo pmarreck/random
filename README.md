@@ -13,7 +13,7 @@ The project provides five independent matching implementations: the original
 [LuaJIT](https://luajit.org/) oracle, a Zig core exposed through a public C ABI
 and dogfooded by a C CLI, a pure-core Rust library with a separate Rust CLI,
 a Lean 4 implementation with a byte-preserving native launcher, and an upstream
-Roc pure core with a C I/O frontend (currently Linux only). `randoml` owns
+Roc pure core with a C I/O frontend (Linux and macOS ARM64). `randoml` owns
 its BLAKE3 DRBG, integer-only numeric kernel, distributions, state parser,
 formatting, stdin operations, and canonical chart model; it does not launch or
 link another implementation. Lean's kernel additionally checks selected
@@ -383,12 +383,16 @@ for deterministic testing; `--no-wait` requests `GRND_NONBLOCK` on a
 `getrandom` backend.
 
 The Apple, FreeBSD, OpenBSD, and NetBSD C frontends are cross-compile gated on
-x86_64 and aarch64. Solaris/illumos and DragonFly have pinned source selectors,
-but Zig 0.16 currently lacks usable cross-libc support for their full artifacts;
-native runtime validation remains pending and support is not yet claimed.
+x86_64 and aarch64. Zig 0.16 does not supply usable cross-link sysroots for
+DragonFly or illumos. Build `nix build .#random-zig-amd64-unix-kit`, copy the kit
+to the target, and run `./qualify /absolute/new/output-directory` with a local
+C compiler (`CC=...` if needed). The kit links the same freestanding Zig amd64
+archive with the target libc and tests the executable and C ABI on that kernel.
+See [native evidence](docs/cross-architecture-evidence.md#zigc-native-dragonfly-and-illumos)
+for the tested releases. Oracle Solaris itself has not been executed.
 
 For Rust, the cross-build gate covers Linux aarch64, Windows x86_64/ARM64,
-FreeBSD x86_64, and NetBSD x86_64 in addition to native Linux. Rust 1.97.1 does
+FreeBSD x86_64, and NetBSD x86_64 in addition to native Linux. Rust 1.100.1 does
 not distribute standard libraries for OpenBSD or BSD ARM64, so those are
 explicit target-library gaps rather than silent skips. Native ARM64 macOS and
 Windows workflow legs have passed with architecture-sensitive controls, a
@@ -431,13 +435,13 @@ nix run github:pmarreck/random#random-luajit  # LuaJIT oracle only
 nix run github:pmarreck/random#random-zig     # C CLI over the Zig core
 nix run github:pmarreck/random#random-rust    # Rust CLI
 nix run github:pmarreck/random#random-lean    # Lean CLI
-nix run github:pmarreck/random#random-roc     # Roc core / C I/O CLI (Linux)
+nix run github:pmarreck/random#random-roc     # Roc core / C I/O CLI
 nix build github:pmarreck/random#random-luajit-lib
 nix build github:pmarreck/random#random-zig-lib
 nix build github:pmarreck/random#random-rust-lib
 nix build github:pmarreck/random#random-lean-lib
 nix build github:pmarreck/random#random-lean-proofs # Optional analytic proof layer
-nix build github:pmarreck/random#random-roc-lib # Pure Roc import package (Linux)
+nix build github:pmarreck/random#random-roc-lib # Pure Roc import package
 nix build github:pmarreck/random#random-roc-ffi # Static/shared C ABI only (Linux)
 nix profile install github:pmarreck/random#random-all
 ```
@@ -638,8 +642,8 @@ Unrecognized legacy products remain recoverable and are not deleted.
 
 Other implementations remain runnable at their namespaced product paths. Rust
 retains both Windows CPU build targets, including its `gnullvm` ARM64 target.
-Lean, LuaJIT and Bend have three Unix build definitions; Roc has two Linux
-definitions. Some non-Zig foreign builds require a native Nix builder. Missing
+Lean, LuaJIT, Bend and Roc each have three Unix build definitions.
+Some non-Zig foreign builds require a native Nix builder. Missing
 required builders fail the requested scope rather than silently reducing it.
 Only Zig currently exposes the top-level direct/Debug/ReleaseSafe adapters;
 other implementations retain their native commands below and their isolated
@@ -677,11 +681,13 @@ Rust library artifacts are compiler- and dependency-graph-specific, while the
 source overlay compiles within the consumer's Nix-vendored Cargo graph. Its
 manifest uses compatible semver ranges so it can share that graph's `libc`,
 `zeroize`, `blake3`, and `getrandom` versions; this repository's `Cargo.lock`
-retains exact release-build resolution. The MSRV and pinned build toolchain are
-Rust 1.97.1. The workspace's release profile uses Cargo's `strip = "symbols"`
-policy.
+retains exact release-build resolution. The MSRV remains Rust 1.97.1; the
+builds use the official release pinned in [rust/toolchain-version](rust/toolchain-version)
+(currently 1.100.1). `nix develop .#rust` exposes that Cargo, rustc, rustfmt,
+and Clippy. Each cross compiler and its host/target standard libraries come
+from the same release. The release profile uses Cargo's `strip = "symbols"`.
 
-On Linux, Roc has three separate outputs: `.#random-roc` supplies only the CLI
+On Linux and Apple ARM64, Roc has three separate outputs: `.#random-roc` supplies only the CLI
 family, `.#random-roc-ffi` supplies `include/randomroc.h` and static/shared
 `lib/librandomroc` artifacts, and `.#random-roc-lib` exports the pure source package under
 `lib/roc/random/main.roc`; its closure contains neither a compiler nor a CLI.
@@ -708,16 +714,21 @@ Both Roc library outputs enforce empty runtime reference sets: consumers do
 not inherit a compiler or CLI. The public ABI documents allocation/error
 semantics, arbitrary-width BLIP counts, and 0–18-place decimal formatting.
 Its AUTO batch mode is currently scalar, with no prefetch or SIMD promise.
-The archive is non-PIC: use a static consumer or `-no-pie`, or link the PIC
-shared library for a PIE/shared consumer. The CLI is a stripped static ELF.
-Compiled packages include upstream Roc's UPL notice; the static CLI also
-includes musl's copyright/license notice. The project's own source remains MIT.
+On Linux the archive is non-PIC; use a static consumer or `-no-pie`, or link
+the PIC shared library for a PIE/shared consumer. The Linux CLI is a stripped
+static ELF; the Mac CLI links the core archive and Apple's libSystem, with a
+separate `librandomroc.dylib` for dynamic consumers. Compiled packages include
+upstream Roc's UPL notice; the Linux-only static CLI also includes musl's
+copyright/license notice. The project's own source remains MIT.
 LuaJIT consumers supplying Lua entropy callbacks must keep their foreign-call
 boundary out of JIT compilation; see [LuaJIT's callback rules](https://luajit.org/ext_ffi_semantics.html#callback).
-Native execution has been verified on x86_64 Linux; aarch64 target declarations
-and object-writer fixtures are not evidence of aarch64 native execution.
-The pinned official compiler carries a small ELF pointer-constant section patch;
-its negative/positive object-writer tests cover x86_64 and aarch64 emission.
+Native CLI and C ABI execution were verified on Linux x86_64/ARM64 and macOS
+ARM64. On Mac, build `.#checks.aarch64-darwin.roc-native` and
+`.#checks.aarch64-darwin.roc-core` for the same CLI oracle, independent C ABI
+consumers and actual installed Roc package imports. Mac uses the official
+`2026-11-30-67e986d` nightly and its matching glue source. The separate Linux
+compiler carries a small ELF pointer-constant section patch with
+negative/positive object-writer tests for x86_64 and aarch64 emission.
 
 For Lean, `(cd lean && lake build)` with Lean 4.30.0 builds and checks the
 importable `Randoml` library. Build the byte-preserving production executable
@@ -963,7 +974,7 @@ tests/random_test   CLI behavior + statistical distribution suite (bash)
 tests/randomz_test  shared later-frontend contract + exact LuaJIT differential matrix
 tests/randomr_test  Rust architecture, shared-contract, and two-oracle gate
 tests/randomr_mutation_test  proves five Rust acceptance controls can turn red
-tests/randomr_bsd_targets  Rust 1.97.1 distributed BSD-target cross-link gate
+tests/randomr_bsd_targets  pinned Rust release's distributed BSD-target cross-link gate
 tests/randomz_cross_compile_test  Linux/macOS/Windows x86_64/aarch64 build gate
 stats               standalone raw/distribution statistical sanity analysis
 bm                  five-implementation release benchmark and parity preflight

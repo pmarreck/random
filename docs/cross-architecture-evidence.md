@@ -92,6 +92,20 @@ x86_64-Windows-GNU, and aarch64-Windows-GNU. Compilation is not counted as
 execution evidence; the optional native-remote leg builds and executes the
 Zig/C payloads when supplied.
 
+## Zig/C native DragonFly and illumos
+
+On 2026-12-02, the same Nix-built `random-zig-amd64-unix-kit` archive ran on
+DragonFly 6.4.2 and OmniOS r151060 under QEMU/KVM, each using its own kernel,
+headers, C compiler, and libc. The archive contains the Zig core; the native
+C link supplies the CLI, entropy adapter, and a separately built C ABI caller.
+Both guests passed that caller, the platform-label check, the frozen 131-byte
+seeded vector, a fresh 32-byte OS draw, and explicit-source EOF refusal. The
+seeded hex text without a trailing newline had SHA-256
+`462ad9cf0529e1b97dd89604fe3a898c73f502054e393f2ef845fd0c4a97c474`.
+These are amd64 native-kernel results, not a full CLI differential matrix or
+evidence for Oracle Solaris itself. Zig 0.16's incomplete cross sysroots are
+why this package ships a native-link kit instead of prelinked executables.
+
 ## Rust extension (2026-08-11)
 
 `randomr` adds a third implementation rather than a wrapper around either
@@ -229,7 +243,7 @@ reflexivity cheerfully passed on a leg that had produced nothing. Both are now
   ARM64 runtime remains untested; its gate is compile plus PE-machine
   validation. The separate Rust CLI has passed natively on Windows ARM64.
 - **One LuaJIT revision.** Held fixed on purpose, so this says nothing about
-  behaviour across LuaJIT versions.
+  behavior across LuaJIT versions.
 - The `aarch64-darwin` leg is opt-in (`CROSS_ARCH_REMOTE=<host>`) and needs
   ssh plus nix on the remote, so a default `./crossarch` run covers three legs,
   one of them emulated.

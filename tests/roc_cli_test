@@ -3,11 +3,11 @@
 set -u
 set -o pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [ "$(uname -s)" != Linux ]; then
-	echo "Roc native CLI: pinned upstream packaging currently supports Linux only."
+source "$root/tests/roc_native_setup.sh"
+if ! roc_native_host_supported; then
+	echo "Roc native CLI: no packaged compiler for this host."
 	exit 0
 fi
-source "$root/tests/roc_native_setup.sh"
 roc_native_setup || exit 1
 CANDIDATE_KIND=roc CANDIDATE_CLI="$RANDOM_ROC_NATIVE_DIR/bin/randomroc" \
 	"$root/tests/frontend_differential"

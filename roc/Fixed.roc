@@ -18,9 +18,9 @@ Fixed :: { m : I64, e : I32 }.{
 		if value == 0 {
 			zero
 		} else {
-			parts = normalize_parts(value.to_i128(), 62)
+			normalized = normalize_parts(value.to_i128(), 62)
 			# An i64 normalizes to an exponent between zero and 63.
-			{ m: parts.0, e: parts.1.to_i32_wrap() }
+			{ m: normalized.0, e: normalized.1.to_i32_wrap() }
 		}
 	}
 

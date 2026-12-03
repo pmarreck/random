@@ -9,10 +9,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     roc-upstream.url = "github:roc-lang/roc/1a4df199210309bbb6befb1322f7435361bd01e1?dir=src";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay/f88aa8dea8f4136a0897fd7baddb3a07481f29f6";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     performance-profiling.url = "github:pmarreck/performance_profiling/a04d62a441a5b9315e81f6277f57f7eddb9a57af";
   };
 
-  outputs = { self, nixpkgs, flake-utils, bend-upstream, roc-upstream, performance-profiling }:
+  outputs = { self, nixpkgs, flake-utils, bend-upstream, roc-upstream, rust-overlay, performance-profiling }:
     # Enumerate the supported native systems explicitly. flake-utils' default
     # still includes x86_64-darwin, which nixpkgs 26.11 has dropped and this
     # project no longer promises; Windows remains a Zig/Rust cross target.
@@ -23,6 +27,14 @@
     ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
+        rustVersion = pkgs.lib.removeSuffix "\n" (builtins.readFile ./rust/toolchain-version);
+        # Use upstream components from one release, including the *host* std
+        # needed by build scripts and proc-macros in otherwise cross builds.
+        # Do not override nixpkgs tools globally or change the library MSRV.
+        officialRust = (pkgs.appendOverlays [ rust-overlay.overlays.default ]).rust-bin
+          .stable.${rustVersion}.minimal;
+        nativeRust = officialRust.override { extensions = [ "clippy" "rustfmt" ]; };
+        nativeRustPlatform = pkgs.makeRustPlatform { cargo = nativeRust; rustc = nativeRust; };
         # Canonization changes a selector, not every implementation's source.
         # Explicit language consumers never depend on that selection file.
         implementationSource = pkgs.lib.fileset.toSource {
@@ -59,6 +71,7 @@
         };
         bendBench = pkgs.callPackage ./nix/bend2-benchmarks.nix {
           inherit bendToolchain randomZigLib randomBendNative randomRocNative;
+          rustPlatform = nativeRustPlatform;
           upstream = bend-upstream.outPath;
         };
         bendSource = pkgs.lib.fileset.toSource {
@@ -236,12 +249,18 @@
           { name = "cli-source.sha256"; path = "${randomBend}/share/random-bend2/cli-source.sha256"; }
         ];
         kaniVerifier = pkgs.callPackage ./nix/kani.nix { };
-        rocToolchain = import ./nix/roc-toolchain.nix {
+        rocLinux = nixpkgs.lib.hasSuffix "-linux" system;
+        rocMacOS = system == "aarch64-darwin";
+        rocSupported = rocLinux || rocMacOS;
+        rocToolchain = if rocMacOS then import ./nix/roc-macos-toolchain.nix { inherit pkgs; }
+        else import ./nix/roc-toolchain.nix {
           inherit pkgs;
           upstream = roc-upstream.packages.${system}.roc;
         };
-        rocSupported = nixpkgs.lib.hasSuffix "-linux" system;
-        rocTools = pkgs.lib.optionals rocSupported [ rocToolchain ];
+        rocSourceTree = if rocMacOS then rocToolchain.sourceTree else rocToolchain.src;
+        rocSharedName = "librandomroc${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+        rocNativeTools = if rocMacOS then [ pkgs.darwin.cctools ] else [ pkgs.binutils ];
+        rocTools = pkgs.lib.optionals rocSupported ([ rocToolchain ] ++ rocNativeTools);
         randomRocLib = pkgs.stdenvNoCC.mkDerivation {
           pname = "random-roc-lib";
           version = "0.4.0";
@@ -261,7 +280,7 @@
           meta = {
             description = "Independent pure Roc source library without a compiler or CLI dependency";
             license = pkgs.lib.licenses.mit;
-            platforms = pkgs.lib.platforms.linux;
+            platforms = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
           };
         };
 
@@ -270,10 +289,10 @@
           version = "0.4.0";
           src = implementationSource;
           strictDeps = true;
-          nativeBuildInputs = [ rocToolchain pkgs.zig_0_16 pkgs.binutils ];
+          nativeBuildInputs = [ rocToolchain pkgs.zig_0_16 ] ++ rocNativeTools;
           allowedReferences = [ ];
           RANDOM_ROC_COMPILER = "${rocToolchain}/bin/roc";
-          RANDOM_ROC_SOURCE_DIR = "${rocToolchain.src}";
+          RANDOM_ROC_SOURCE_DIR = "${rocSourceTree}";
           RANDOM_ROC_LIBRARY_DIR = "${randomRocLib}/lib/roc/random";
           buildPhase = ''
             runHook preBuild
@@ -290,7 +309,7 @@
             runHook preInstall
             mkdir -p $out/lib $out/include $out/share/licenses/random-roc-ffi
             install -m644 roc-lib-out/lib/librandomroc.a $out/lib/
-            install -m755 roc-lib-out/lib/librandomroc.so $out/lib/
+            install -m755 roc-lib-out/lib/${rocSharedName} $out/lib/
             install -m644 include/randomroc.h $out/include/
             install -m644 LICENSE $out/share/licenses/random-roc-ffi/LICENSE
             install -m644 roc-lib-out/share/licenses/random-roc-ffi/Roc-UPL \
@@ -300,7 +319,7 @@
           meta = {
             description = "Standalone static/shared Roc C ABI libraries; no CLI or compiler runtime dependency";
             license = [ pkgs.lib.licenses.mit pkgs.lib.licenses.upl ];
-            platforms = pkgs.lib.platforms.linux;
+            platforms = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
           };
         };
 
@@ -309,7 +328,7 @@
           version = "0.4.0";
           src = implementationSource;
           strictDeps = true;
-          nativeBuildInputs = [ pkgs.zig_0_16 pkgs.makeWrapper ];
+          nativeBuildInputs = [ pkgs.zig_0_16 pkgs.makeWrapper ] ++ rocNativeTools;
           buildInputs = [ pkgs.bash ];
           RANDOM_ROC_NATIVE_LIBRARY = "${randomRocNative}/lib/librandomroc.a";
           RANDOM_ROC_MUSL_LICENSE = "${pkgs.zig_0_16}/lib/zig/libc/musl/COPYRIGHT";
@@ -333,15 +352,16 @@
             wrapProgram $out/tests/random_test \
               --prefix PATH : ${pkgs.lib.makeBinPath installedTestTools}
             install -m644 LICENSE $out/share/licenses/random-roc/LICENSE
-            install -m644 roc-cli-out/share/licenses/random-roc/Roc-UPL \
-              roc-cli-out/share/licenses/random-roc/musl-COPYRIGHT \
-              $out/share/licenses/random-roc/
+            install -m644 roc-cli-out/share/licenses/random-roc/Roc-UPL $out/share/licenses/random-roc/
+            ${pkgs.lib.optionalString rocLinux ''
+              install -m644 roc-cli-out/share/licenses/random-roc/musl-COPYRIGHT $out/share/licenses/random-roc/
+            ''}
             runHook postInstall
           '';
           meta = {
-            description = "Independent Roc core with a stripped static C I/O CLI";
+            description = "Independent Roc core with a stripped C I/O CLI";
             license = [ pkgs.lib.licenses.mit pkgs.lib.licenses.upl ];
-            platforms = pkgs.lib.platforms.linux;
+            platforms = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
             mainProgram = "randomroc";
           };
         };
@@ -425,17 +445,17 @@
         rustCargoDeps = pkgs.rustPlatform.importCargoLock {
           lockFile = ./Cargo.lock;
         };
-        rustTools = [
-          pkgs.cargo
-          pkgs.clippy
-          pkgs.rustc
-          pkgs.rustfmt
-          pkgs.rustPlatform.cargoSetupHook
-        ];
+        rustTools = [ nativeRust pkgs.rustPlatform.cargoSetupHook ];
         leanTools = [ pkgs.lean4 ];
 		distributionMathlib = pkgs.callPackage ./nix/distribution-mathlib.nix { };
 
-		mkRandomr = rustPkgs: runTests: rustPkgs.rustPlatform.buildRustPackage {
+		mkRandomr = rustPkgs: runTests:
+          let
+            toolchain = if runTests then nativeRust else officialRust.override {
+              targets = [ rustPkgs.stdenv.hostPlatform.rust.rustcTarget ];
+            };
+            platform = rustPkgs.makeRustPlatform { cargo = toolchain; rustc = toolchain; };
+          in platform.buildRustPackage {
 		  pname = "random-rust";
           version = "0.4.0";
           src = implementationSource;
@@ -741,7 +761,7 @@
 		# one canonical aggregate self-test surface.
 		randomAll = pkgs.runCommand "random-all-0.4.0" {
 		  meta = with pkgs.lib; {
-			description = "Aggregate matching random CSPRNG implementations (including Roc on Linux)";
+			description = "Aggregate matching random CSPRNG implementations";
 			license = [ licenses.mit ] ++ optional rocSupported licenses.upl;
 			platforms = platforms.unix;
 			mainProgram = "random";
@@ -819,6 +839,8 @@
             mswin-arm64 = pkgs.callPackage ./nix/rust-windows-arm64.nix {
               source = implementationSource;
               cargoDeps = rustCargoDeps;
+              toolchain = officialRust.override { targets = [ "aarch64-pc-windows-gnullvm" ]; };
+              inherit rustVersion;
             };
           };
         randomrCrossAarch64 = if crossSupported then
@@ -906,6 +928,7 @@
           random-all = randomAll;
 		  random-luajit = randomLua;
 		  random-zig = randomZig;
+		  random-zig-amd64-unix-kit = pkgs.callPackage ./nix/zig-unix-amd64-kit.nix { };
 		  random-rust = randomr;
 		  random-lean = randoml;
 		  random-luajit-lib = randomLuaLib;
@@ -938,7 +961,7 @@
         # force `pkgs`. eachDefaultSystem still enumerates x86_64-darwin, which
         # nixpkgs 26.11 has dropped -- forcing `pkgs` for that system throws at
         # evaluation time and takes the whole flake down, including on Linux.
-        } // buildProducts // nixpkgs.lib.optionalAttrs (nixpkgs.lib.hasSuffix "-linux" system) {
+        } // buildProducts // nixpkgs.lib.optionalAttrs rocSupported {
           roc-toolchain = rocToolchain;
           random-roc-lib = randomRocLib;
           random-roc-ffi = randomRocNative;
@@ -1074,7 +1097,7 @@
             RANDOM_MPFR_LIBRARY = "${pkgs.mpfr}/lib/libmpfr${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
           } // pkgs.lib.optionalAttrs rocSupported {
             RANDOM_ROC_COMPILER = "${rocToolchain}/bin/roc";
-            RANDOM_ROC_SOURCE_DIR = "${rocToolchain.src}";
+            RANDOM_ROC_SOURCE_DIR = "${rocSourceTree}";
             RANDOM_ROC_NATIVE_DIR = "${rocTestArtifacts}";
           }) ''
             cp -r ${./.} work
@@ -1117,7 +1140,7 @@
           {
             nativeBuildInputs = runtimeTools ++ testTools ++ zigTools ++ rocTools;
             RANDOM_ROC_COMPILER = "${rocToolchain}/bin/roc";
-            RANDOM_ROC_SOURCE_DIR = "${rocToolchain.src}";
+            RANDOM_ROC_SOURCE_DIR = "${rocSourceTree}";
             RANDOM_ROC_LIBRARY_DIR = "${randomRocLib}/lib/roc/random";
           } ''
             cp -r ${./.} work
@@ -1133,16 +1156,22 @@
             mkdir consumer
             cp tests/roc_library_consumer.roc consumer/main.roc
             ln -s ${randomRocLib}/lib/roc/random consumer/library
-            ln -s ${rocToolchain.src}/src/echo_platform/platform consumer/platform
-            substituteInPlace consumer/main.roc \
-              --replace-fail '__RANDOM_ROC_LIBRARY__' './library/main.roc' \
-              --replace-fail '__RANDOM_ROC_ECHO_PLATFORM__' './platform/main.roc'
+            substituteInPlace consumer/main.roc --replace-fail '__RANDOM_ROC_LIBRARY__' './library/main.roc'
+            ${if rocLinux then ''
+              ln -s ${rocSourceTree}/src/echo_platform/platform consumer/platform
+              substituteInPlace consumer/main.roc \
+                --replace-fail '__RANDOM_ROC_ECHO_PLATFORM__' './platform/main.roc'
+            '' else ''
+              # New Echo is an implicit host and supports real package imports.
+              substituteInPlace consumer/main.roc \
+                --replace-fail 'pf: platform "__RANDOM_ROC_ECHO_PLATFORM__",' "" \
+                --replace-fail 'import pf.Echo' "" \
+                --replace-fail 'Echo.line!' 'echo!'
+            ''}
             "$RANDOM_ROC_COMPILER" check consumer/main.roc
-            # The upstream Echo declaration has no external native target
-            # manifest: only headerless apps get its bundled host. Check the
-            # actual package imports above; execute the installed source
-            # overlay in an isolated headerless consumer below. Do not claim
-            # this is execution of a custom platform or of our future C ABI.
+            # The older Linux Echo declaration has no external native target
+            # manifest. Also execute the installed source as a standalone
+            # overlay with the bundled host on every supported compiler.
             mkdir native-consumer
             cp ${randomRocLib}/lib/roc/random/*.roc native-consumer/
             cp tests/roc_library_native.roc native-consumer/consumer.roc
@@ -1152,6 +1181,10 @@
             expected="$("$RANDOM_TEST_ZIG_OUT/bin/roc-core-test" geometric 42 4611686018427387904 -100 1)"
             expected="''${expected//$'\n'pos=/:}"
             test "$actual" = "$expected"
+            ${pkgs.lib.optionalString rocMacOS ''
+              "$RANDOM_ROC_COMPILER" build consumer/main.roc --opt=speed --output="$PWD/consumer/run"
+              test "$(consumer/run 42)" = "$expected"
+            ''}
             test ! -e ${randomRocLib}/bin
             test ! -e ${randomRocLib}/lib/roc/random/test.roc
             touch $out
@@ -1159,7 +1192,7 @@
 
         checks.roc-native = if rocSupported then pkgs.runCommand "random-roc-native"
           {
-            nativeBuildInputs = runtimeTools ++ testTools ++ zigTools;
+            nativeBuildInputs = runtimeTools ++ testTools ++ zigTools ++ rocNativeTools;
             RANDOM_ROC_NATIVE_DIR = "${rocTestArtifacts}";
           } ''
             cp -r ${./.} work
@@ -1180,11 +1213,15 @@
                 ${randomRoc}/share/licenses/random-roc/Roc-UPL; do
               test -s "$notice"
               test "$(sha256sum "$notice" | cut -d' ' -f1)" = \
-                "$(sha256sum ${rocToolchain.src}/LICENSE | cut -d' ' -f1)"
+                "$(sha256sum ${rocSourceTree}/LICENSE | cut -d' ' -f1)"
             done
-            test -s ${randomRoc}/share/licenses/random-roc/musl-COPYRIGHT
-            test "$(sha256sum ${randomRoc}/share/licenses/random-roc/musl-COPYRIGHT | cut -d' ' -f1)" = \
-              "$(sha256sum ${pkgs.zig_0_16}/lib/zig/libc/musl/COPYRIGHT | cut -d' ' -f1)"
+            ${if rocLinux then ''
+              test -s ${randomRoc}/share/licenses/random-roc/musl-COPYRIGHT
+              test "$(sha256sum ${randomRoc}/share/licenses/random-roc/musl-COPYRIGHT | cut -d' ' -f1)" = \
+                "$(sha256sum ${pkgs.zig_0_16}/lib/zig/libc/musl/COPYRIGHT | cut -d' ' -f1)"
+            '' else ''
+              test ! -e ${randomRoc}/share/licenses/random-roc/musl-COPYRIGHT
+            ''}
             ${randomRoc}/bin/randomroc --test
             touch $out
           '' else pkgs.runCommand "random-roc-native-not-applicable" { } "touch $out";
@@ -1312,7 +1349,7 @@
 		checks.library-packages = pkgs.runCommand "random-library-packages"
 		  {
 			nativeBuildInputs = [
-			  luajitToolchain pkgs.lean4 pkgs.zig_0_16 pkgs.cargo pkgs.rustc
+			  luajitToolchain pkgs.lean4 pkgs.zig_0_16 nativeRust
 			  pkgs.rustPlatform.cargoSetupHook bendToolchain pkgs.nodejs
 			];
 			cargoDeps = rustCargoDeps;
@@ -1366,6 +1403,8 @@
 			cp -R ${./tests/fixtures/randomz-consumer} "$TMPDIR/zig-consumer"
 			chmod -R u+w "$TMPDIR/zig-consumer"
 			ln -s ${randomZigLib}/src "$TMPDIR/zig-consumer/random"
+			substituteInPlace "$TMPDIR/zig-consumer/build.zig.zon" \
+			  --replace-fail '.path = "../../.."' '.path = "random"'
 			export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
 			export ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
 			mkdir -p "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR"
@@ -1470,7 +1509,7 @@
             ${pkgs.lib.optionalString rocSupported ''
               test -s ${randomAll}/include/randomroc.h
               test -s ${randomAll}/lib/librandomroc.a
-              test -s ${randomAll}/lib/librandomroc.so
+              test -s ${randomAll}/lib/${rocSharedName}
               test -s ${randomAll}/share/licenses/random-roc/LICENSE
               ${randomAll}/bin/randomroc --test
               test "$(${randomAll}/bin/random --seed 42 -c 8)" = \
@@ -1567,6 +1606,7 @@
           else pkgs.runCommand "random-windows-x64-smoke-not-applicable" { } "touch $out";
 
         devShells = {
+          rust = pkgs.mkShell { packages = [ nativeRust ]; };
           zig = pkgs.mkShell {
             packages = [ pkgs.zig_0_16 pkgs.bash pkgs.coreutils pkgs.binutils pkgs.file ];
           };
@@ -1577,13 +1617,13 @@
           };
           ziggurat = pkgs.mkShell {
             packages = [ pkgs.zig_0_16 luajitToolchain pkgs.bash pkgs.jq pkgs.coreutils
-              pkgs.cargo pkgs.rustc pkgs.rustfmt
+              nativeRust
               performanceProfile ];
             RANDOM_MPFR_LIBRARY = "${pkgs.mpfr}/lib/libmpfr${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
           };
           default = pkgs.mkShell ({
             packages = runtimeTools ++ testTools ++ zigTools ++ leanTools ++ rocTools ++ [ bendToolchain ] ++
-              [ pkgs.cargo pkgs.clippy pkgs.rustc pkgs.rustfmt pkgs.openssh pkgs.rsync pkgs.hyperfine performanceProfile ];
+              [ nativeRust pkgs.openssh pkgs.rsync pkgs.hyperfine performanceProfile ];
             BEND_NO_TELEMETRY = "1";
             RANDOM_BEND_LIBDIR = "${randomBendLib}";
             RANDOM_BEND_PROBEDIR = "${randomBendProbe}";
@@ -1614,7 +1654,7 @@
             RANDOM_MPFR_LIBRARY = "${pkgs.mpfr}/lib/libmpfr${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
           } // pkgs.lib.optionalAttrs rocSupported {
             RANDOM_ROC_COMPILER = "${rocToolchain}/bin/roc";
-            RANDOM_ROC_SOURCE_DIR = "${rocToolchain.src}";
+            RANDOM_ROC_SOURCE_DIR = "${rocSourceTree}";
             RANDOM_ROC_MUSL_LICENSE = "${pkgs.zig_0_16}/lib/zig/libc/musl/COPYRIGHT";
           });
 		  proofs = pkgs.mkShell {
@@ -1624,7 +1664,7 @@
         } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
           bend2-profile = pkgs.mkShell {
             packages = [ bendToolchain pkgs.nodejs luajitToolchain pkgs.bash
-              pkgs.coreutils pkgs.jq pkgs.time pkgs.rustfmt pkgs.git
+              pkgs.coreutils pkgs.jq pkgs.time nativeRust pkgs.git
               performanceProfile ];
             BEND_NO_TELEMETRY = "1";
             RANDOM_BEND_NATIVE_DIR = "${bendBench.bendNative}";
@@ -1653,11 +1693,11 @@
             BENDTT = "${bendProofKernel}/bin/bendtt";
             RANDOM_BENDTT_REQUIRED = "${bendProofKernel}/bin/bendtt";
           };
-        } // nixpkgs.lib.optionalAttrs (nixpkgs.lib.hasSuffix "-linux" system) {
+        } // nixpkgs.lib.optionalAttrs rocSupported {
           roc = pkgs.mkShell {
             packages = runtimeTools ++ testTools ++ zigTools ++ rocTools;
             RANDOM_ROC_COMPILER = "${rocToolchain}/bin/roc";
-            RANDOM_ROC_SOURCE_DIR = "${rocToolchain.src}";
+            RANDOM_ROC_SOURCE_DIR = "${rocSourceTree}";
             RANDOM_ROC_MUSL_LICENSE = "${pkgs.zig_0_16}/lib/zig/libc/musl/COPYRIGHT";
           };
         } // nixpkgs.lib.optionalAttrs crossSupported {

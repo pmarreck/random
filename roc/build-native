@@ -9,8 +9,18 @@ case "$mode" in --all|--library-only|--cli-only) ;; *) echo "invalid Roc build m
 case "$(uname -s)/$(uname -m)" in
 	Linux/x86_64) roc_target=x64v1glibc; native_target=x86_64-linux-gnu; cli_target=x86_64-linux-musl ;;
 	Linux/aarch64) roc_target=arm64glibc; native_target=aarch64-linux-gnu; cli_target=aarch64-linux-musl ;;
-	*) echo "Roc native packaging currently supports Linux x86_64/aarch64 only" >&2; exit 1 ;;
+	Darwin/arm64) roc_target=arm64mac; native_target=aarch64-macos.14.0; cli_target=$native_target ;;
+	*) echo "Roc native packaging supports Linux x86_64/aarch64 and macOS ARM64" >&2; exit 1 ;;
 esac
+if [ "$roc_target" = arm64mac ]; then
+	suffix=dylib
+	strip_flags=(-S -x)
+	cli_flags=(-Wl,-dead_strip)
+else
+	suffix=so
+	strip_flags=(--strip-unneeded)
+	cli_flags=(-static -Wl,--strip-all)
+fi
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 mkdir -p "$output/include" "$output/lib" "$output/bin"
@@ -39,26 +49,36 @@ if [ "$mode" != --cli-only ]; then
 	ar rcs "$work/platform/targets/$roc_target/libhost.a" "$work/platform/host.o"
 	"$RANDOM_ROC_COMPILER" build "$work/native.roc" --opt=speed \
 		--target="$roc_target" --jobs=4 --output="$output/lib/librandomroc.a"
-	# Native Archive code is not PIC in this upstream revision. Build the
-	# Shared variant explicitly rather than weakening ELF loader protection.
-	sed -i 's/output: Archive/output: Shared/g' "$work/platform/main.roc"
+	if [ "$suffix" = dylib ]; then
+		# Keep archive link symbols; remove debug/build paths just as for the CLI.
+		strip -S "$output/lib/librandomroc.a"
+	fi
+	# Recompile for Shared output rather than linking Archive code that may
+	# not be position-independent. Never relax loader protections.
+	sed 's/output: Archive/output: Shared/g' "$root/roc/platform/main.roc" >"$work/platform/main.roc"
 	"$RANDOM_ROC_COMPILER" build "$work/native.roc" --opt=speed \
-		--target="$roc_target" --jobs=4 --no-cache --output="$output/lib/librandomroc.so"
-	strip --strip-unneeded "$output/lib/librandomroc.so"
+		--target="$roc_target" --jobs=4 --no-cache --output="$output/lib/librandomroc.$suffix"
+	if [ "$suffix" = dylib ]; then
+		install_name_tool -id @rpath/librandomroc.dylib "$output/lib/librandomroc.dylib"
+	fi
+	strip "${strip_flags[@]}" "$output/lib/librandomroc.$suffix"
 fi
 
 if [ "$mode" != --library-only ]; then
-	: "${RANDOM_ROC_MUSL_LICENSE:?Use the declared Zig musl notice path}"
 	mkdir -p "$output/share/licenses/random-roc"
 	install -m644 "$root/LICENSE" "$output/share/licenses/random-roc/LICENSE"
 	install -m644 "$(dirname "$archive")/../share/licenses/random-roc-ffi/Roc-UPL" \
 		"$output/share/licenses/random-roc/Roc-UPL"
-	install -m644 "$RANDOM_ROC_MUSL_LICENSE" "$output/share/licenses/random-roc/musl-COPYRIGHT"
-	zig cc -target "$cli_target" -mcpu=baseline -std=c11 -O2 -static \
-		-Wall -Wextra -Werror -Wl,--strip-all \
+	if [ "$suffix" = so ]; then
+		: "${RANDOM_ROC_MUSL_LICENSE:?Use the declared Zig musl notice path}"
+		install -m644 "$RANDOM_ROC_MUSL_LICENSE" "$output/share/licenses/random-roc/musl-COPYRIGHT"
+	fi
+	zig cc -target "$cli_target" -mcpu=baseline -std=c11 -O2 \
+		-Wall -Wextra -Werror "${cli_flags[@]}" \
 		-include "$root/roc/platform/cli-compat.h" -I"$root/include" -I"$root/src" \
 		"$root/src/randomz_cli.c" "$root/src/distribution_view.c" "$root/src/state_json.c" \
 		"$archive" -o "$output/bin/randomroc"
+	if [ "$suffix" = dylib ]; then strip "${strip_flags[@]}" "$output/bin/randomroc"; fi
 	ln -sfn randomroc "$output/bin/nrandomroc"
 	ln -sfn randomroc "$output/bin/drandomroc"
 fi

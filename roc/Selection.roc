@@ -5,10 +5,10 @@ import Draw
 # Parsing/byte spans and emission remain outside this domain module.
 Selection :: { weights : List(I64), total : I64 }.{
 	add_weight : I64, I64 -> Try(I64, [InvalidWeight, TotalTooLarge])
-	add_weight = |total, weight| {
-		if total < 0 or weight < 0 return Err(InvalidWeight)
-		if total > 9007199254740992 or weight > 9007199254740992 - total return Err(TotalTooLarge)
-		Ok(total + weight)
+	add_weight = |sum, weight| {
+		if sum < 0 or weight < 0 return Err(InvalidWeight)
+		if sum > 9007199254740992 or weight > 9007199254740992 - sum return Err(TotalTooLarge)
+		Ok(sum + weight)
 	}
 
 	new : List(I64) -> Try(Selection, [Empty, InvalidWeight, TotalTooLarge, ZeroTotal])

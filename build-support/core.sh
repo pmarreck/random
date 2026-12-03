@@ -40,7 +40,7 @@ rb_supported() {
 		zig:*) rb_known_platform "$2" ;;
 		rust:linux-*|rust:macos-arm64|rust:mswin-amd64|rust:mswin-arm64) return 0 ;;
 		luajit:linux-*|luajit:macos-arm64|lean:linux-*|lean:macos-arm64|bend:linux-*|bend:macos-arm64) return 0 ;;
-		roc:linux-*) return 0 ;;
+		roc:linux-*|roc:macos-arm64) return 0 ;;
 		*) return 1 ;;
 	esac
 }
@@ -54,7 +54,7 @@ rb_triple() {
 	case "$impl:$pf" in
 		zig:linux-amd64|roc:linux-amd64) printf 'x86_64-linux-%s' "$variant" ;;
 		zig:linux-arm64|roc:linux-arm64) printf 'aarch64-linux-%s' "$variant" ;;
-		zig:macos-arm64) printf aarch64-macos.14.0 ;;
+		zig:macos-arm64|roc:macos-arm64) printf aarch64-macos.14.0 ;;
 		zig:mswin-amd64) printf x86_64-windows-gnu ;;
 		zig:mswin-arm64) printf aarch64-windows-gnu ;;
 		*:linux-amd64) printf x86_64-unknown-linux-gnu ;;
@@ -112,7 +112,7 @@ rb_plan() {
 			variant="$(rb_default_variant "$impl" "$pf")"
 			if [ "$selected_variant" != auto ]; then variant="$selected_variant"; fi
 			case "$impl:$pf:$variant" in
-				zig:linux-*:gnu|zig:linux-*:musl|roc:linux-*:musl) ;;
+				zig:linux-*:gnu|zig:linux-*:musl|roc:linux-*:musl|roc:macos-arm64:) ;;
 				roc:*) rb_error "no declared $impl/$pf/$variant ABI builder"; return 1 ;;
 				*:linux-*:gnu|*:mswin-*:gnu|*:macos-arm64:) ;;
 				*) rb_error "no declared $impl/$pf/$variant ABI builder"; return 1 ;;

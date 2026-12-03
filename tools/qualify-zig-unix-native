@@ -1,0 +1,60 @@
+#!/bin/sh
+# Run from the read-only Nix-built amd64 Unix kit, on the target kernel.
+set -eu
+
+fail() { printf 'Unix native qualification: %s\n' "$*" >&2; exit 1; }
+kit=$(CDPATH= cd "$(dirname "$0")" && pwd)
+[ "$#" -eq 1 ] || fail 'supply a new absolute output directory'
+output=$1
+case "$output" in /*) ;; *) fail 'output path must be absolute';; esac
+[ ! -e "$output" ] && [ ! -L "$output" ] || fail 'output must not already exist'
+
+case "$(uname -s)" in
+	DragonFly)
+		[ "$(uname -m)" = x86_64 ] || fail 'expected the amd64 DragonFly kernel'
+		platform=dragonfly
+		display=DragonFlyBSD
+		digest_stdin() { sha256 -q; }
+		;;
+	SunOS)
+		[ "$(isainfo -k)" = amd64 ] || fail 'expected an amd64 SunOS kernel'
+		platform=sunos
+		display=Solaris/illumos
+		digest_stdin() { digest -a sha256; }
+		;;
+	*) fail 'requires DragonFly or an amd64 SunOS kernel';;
+esac
+compiler=${CC:-cc}
+command -v "$compiler" >/dev/null || fail 'set CC to the platform C compiler'
+mkdir "$output"
+for file in src/randomz_cli.c src/distribution_view.c src/state_json.c tests/randomz_abi_test.c; do
+	[ -f "$kit/$file" ] || fail "incomplete native-link kit: $file"
+done
+
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror -I"$kit/include" \
+	"$kit/src/randomz_cli.c" "$kit/src/distribution_view.c" "$kit/src/state_json.c" \
+	"$kit/lib/librandomz.a" -o "$output/randomz" -pthread
+"$compiler" -std=c11 -O2 -Wall -Wextra -Werror -I"$kit/include" \
+	"$kit/tests/randomz_abi_test.c" "$kit/lib/librandomz.a" -o "$output/randomz-abi-test" -pthread
+cli="$output/randomz"
+"$output/randomz-abi-test"
+about=$("$cli" --about)
+case "$about" in *"($display/x64)"*) ;; *) fail "wrong native OS name: $about";; esac
+case "$about" in
+	*"PF=$platform-amd64 VARIANT="*) fail "unexpected platform variant: $about";;
+	*"PF=$platform-amd64") ;;
+	*) fail "wrong platform identity: $about";;
+esac
+payload=$("$cli" --seed 42 --binaryoutput --hex --count 131 2>/dev/null)
+digest=$(printf '%s' "$payload" | digest_stdin)
+[ "$digest" = 462ad9cf0529e1b97dd89604fe3a898c73f502054e393f2ef845fd0c4a97c474 ] ||
+	fail "seeded output differs: $digest"
+fresh=$("$cli" --true-random --binaryoutput --hex --count 32 2>/dev/null)
+case "$fresh" in *[!0-9a-f]*) fail 'OS entropy did not emit hex';; esac
+[ "${#fresh}" -eq 64 ] || fail 'OS entropy did not emit exactly 32 bytes'
+if "$cli" --true-random --binaryoutput --count 32 --random-source /dev/null >/dev/null 2>&1; then
+	fail 'explicit source EOF did not fail closed'
+fi
+printf '%s\n' "$about"
+printf 'Native kernel: %s\n' "$(uname -a)"
+printf 'PASS: %s x64 native link, frozen stream, OS entropy, EOF refusal, and C ABI\n' "$platform"

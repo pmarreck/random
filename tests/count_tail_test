@@ -5,10 +5,10 @@ source "$root/tests/product_paths.sh"
 zig build library --prefix "$RANDOM_TEST_ZIG_OUT" -Doptimize=ReleaseFast
 case "$(uname -s)" in Darwin) suffix=dylib ;; *) suffix=so ;; esac
 libraries=(randomz "$RANDOM_TEST_ZIG_OUT/lib/librandomz.$suffix")
-if [ "$(uname -s)" = Linux ]; then
-	source "$root/tests/roc_native_setup.sh"
+source "$root/tests/roc_native_setup.sh"
+if roc_native_host_supported; then
 	roc_native_setup
-	libraries+=(randomroc "$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.so")
+	libraries+=(randomroc "$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.$ROC_SHARED_SUFFIX")
 fi
 source "$root/tests/bend_native_setup.sh"
 bend_native_setup

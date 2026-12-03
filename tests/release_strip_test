@@ -24,10 +24,10 @@ if [ -z "${RELEASE_STRIP_LEAN_CLI:-}" ]; then
 fi
 
 specs=("Zig/C:$zig_cli" "Rust:$rust_cli" "Lean:$lean_cli")
-if [ "$(uname -s)" = Linux ] || [ -n "${RELEASE_STRIP_ROC_CLI:-}" ]; then
+source "$root/tests/roc_native_setup.sh"
+if roc_native_host_supported || [ -n "${RELEASE_STRIP_ROC_CLI:-}" ]; then
 	roc_cli="${RELEASE_STRIP_ROC_CLI:-}"
 	if [ -z "$roc_cli" ]; then
-		source "$root/tests/roc_native_setup.sh"
 		roc_native_setup || exit 1
 		roc_cli="$RANDOM_ROC_NATIVE_DIR/bin/randomroc"
 	fi

@@ -60,7 +60,7 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 		var $batch = batch
 		while Bool.True {
 			match $batch.view() {
-				Finished => return 0
+				Finished => break
 				Item(item) => {
 					value = match interpret!(item.program) {
 						Ok(sampled) => sampled

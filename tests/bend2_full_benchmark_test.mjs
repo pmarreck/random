@@ -41,9 +41,13 @@ for (const [name, manifest] of [['bendffi', 'random-bend2-sampler-bench'], ['zig
 }
 let checks = 0;
 for (const kind of [3, 4, 5, 6, 7, 8, 9, 10, 11]) for (const n of [1, 64]) {
-	const oracle = repeats => {
+	const luaOracle = repeats => {
 		const lua = run(['luajit', 'experiments/bend2_expected.lua'], [kind, n, repeats, 42]);
-		assert.equal(lua.status, 0, lua.stderr); const expected = JSON.parse(lua.stdout);
+		assert.equal(lua.status, 0, lua.stderr);
+		return JSON.parse(lua.stdout);
+	};
+	const oracle = repeats => {
+		const expected = luaOracle(repeats);
 		for (const name of ['zig', 'rust', 'bendffi', 'bendjs', 'roc']) {
 			const r = run(commands[name], [kind, n, repeats, '-', 0, 0, 42]);
 			assert.equal(r.status, 0, `${name}: ${r.stderr}`);
@@ -52,19 +56,22 @@ for (const kind of [3, 4, 5, 6, 7, 8, 9, 10, 11]) for (const n of [1, 64]) {
 		return expected;
 	};
 	const first = oracle(1), warm = oracle(3), two = oracle(2);
-	// Retain the exact two-repeat value/cursor controls above. Timer admission
-	// additionally uses at least 64 checked outputs for short-run accounting.
-	// Aggregate verified work, never clamp or retry a nonpositive clock.
-	const timedRepeats = n === 1 ? 64 : 2;
-	const expected = timedRepeats === 2 ? two : oracle(timedRepeats);
-	const args = [kind, n, timedRepeats, expected.hash, first.hash, warm.hash, 42];
+	// Keep the two-repeat control and verify at least 64 outputs per timed batch.
+	const shortRepeats = n === 1 ? 64 : 2;
+	const short = shortRepeats === 2 ? two : oracle(shortRepeats);
 	for (const [name, command] of Object.entries(commands)) {
-		const r = run(command, args); assert.equal(r.status, 0, `${name} kind=${kind} size=${n} repeats=${timedRepeats}: ${r.stderr}`);
+		// A Rust batch can finish before Linux updates process CPU accounting.
+		// Time 256 independently checked copies, without asking the slower Lua
+		// oracle to calculate a new, 256-times-longer stream for every kind.
+		const copies = name === 'rust' ? 256 : 1;
+		const args = [kind, n, shortRepeats, short.hash, first.hash, warm.hash, 42];
+		if (copies > 1) args.push(copies, short.position);
+		const r = run(command, args); assert.equal(r.status, 0, `${name} kind=${kind} size=${n} repeats=${shortRepeats}: ${r.stderr}`);
 		const [ready, text, ...extra] = r.stdout.trimEnd().split('\n');
 		assert.equal(ready, 'READY'); assert.equal(extra.length, 0);
 		const data = JSON.parse(text);
-		assert.equal(data.correct, true); assert.equal(data.position, expected.position);
-		assert.equal(data.iterations, timedRepeats); assert.equal(data.rows[0].size, n);
+		assert.equal(data.correct, true); assert.equal(data.position, short.position);
+		assert.equal(data.iterations, shortRepeats * copies); assert.equal(data.rows[0].size, n);
 		for (const metric of ['cpu_ns', 'wall_ns']) {
 			assert.equal(data.rows[0].samples[metric].length, 7);
 			assert.ok(data.rows[0].samples[metric].every(v => Number.isSafeInteger(v) && v > 0));
@@ -72,6 +79,10 @@ for (const kind of [3, 4, 5, 6, 7, 8, 9, 10, 11]) for (const n of [1, 64]) {
 		if (n === 1 && [3, 9, 11].includes(kind)) for (const index of [3, 4, 5]) {
 			const bad = [...args]; bad[index] = (bad[index] + 1) >>> 0;
 			assert.notEqual(run(command, bad).status, 0, `${name} accepted corrupted ${kind}/${index}`);
+		}
+		if (copies > 1) {
+			const bad = [...args]; bad[8] = (BigInt(short.position) + 1n).toString();
+			assert.notEqual(run(command, bad).status, 0, `rust accepted incorrect batch cursor ${kind}/${n}`);
 		}
 		checks++;
 	}
@@ -101,5 +112,5 @@ for (const name of ['BEND', 'ZIG', 'RUST', 'LEAN', 'LUA', 'ROC']) {
 	const corrupted = [...args]; corrupted[1] = (checksum + 1n).toString();
 	assert.notEqual(run([driver], corrupted).status, 0, `${name} admitted wrong CLI work`);
 }
-console.log(`Bend nonlinear benchmark: ${checks} six-backend work/cursor controls and 54 wrong-work refusals passed`);
+console.log(`Bend nonlinear benchmark: ${checks} six-backend work/cursor controls, 54 wrong-work and 18 wrong-cursor refusals passed`);
 console.log('Full CLI benchmark: 156 case definitions and six checked whole-process timing/wrong-work controls passed');

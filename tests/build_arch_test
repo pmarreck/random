@@ -125,6 +125,8 @@ rb_plan zig macos-arm64 || exit 1
 assert_equal "$(plan_text)" 'zig|macos-arm64||ReleaseFast|aarch64-macos.14.0' 'no empty variant directory'
 rb_plan roc linux-amd64 || exit 1
 assert_equal "$(plan_text)" 'roc|linux-amd64|musl|ReleaseFast|x86_64-linux-musl' 'Roc CLI ABI describes its actual static-musl linker target'
+rb_plan roc macos-arm64 || exit 1
+assert_equal "$(plan_text)" 'roc|macos-arm64||ReleaseFast|aarch64-macos.14.0' 'Roc macOS CLI describes its system-libc linker target'
 for argument in '--nonsense' '--impl unknown' '--platform macos-amd64' '--variant none' '--backend unknown' '--all-impls canonize rust'; do
 	read -r -a argv <<<"$argument"
 	assert_refused rb_plan zig linux-amd64 "${argv[@]}"

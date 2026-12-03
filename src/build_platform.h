@@ -9,6 +9,16 @@
 #define RANDOM_BUILD_OS "macos"
 #elif defined(__linux__)
 #define RANDOM_BUILD_OS "linux"
+#elif defined(__DragonFly__)
+#define RANDOM_BUILD_OS "dragonfly"
+#elif defined(__FreeBSD__)
+#define RANDOM_BUILD_OS "freebsd"
+#elif defined(__NetBSD__)
+#define RANDOM_BUILD_OS "netbsd"
+#elif defined(__OpenBSD__)
+#define RANDOM_BUILD_OS "openbsd"
+#elif defined(__sun) || defined(__illumos__)
+#define RANDOM_BUILD_OS "sunos"
 #else
 #define RANDOM_BUILD_OS "unknown"
 #endif

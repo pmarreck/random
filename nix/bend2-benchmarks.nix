@@ -1,4 +1,4 @@
-{ pkgs, bendToolchain, randomZigLib, randomBendNative, randomRocNative, upstream }:
+{ pkgs, bendToolchain, randomZigLib, randomBendNative, randomRocNative, upstream, rustPlatform }:
 {
   bendNative = pkgs.stdenv.mkDerivation {
     pname = "random-bend2-bench-experimental";
@@ -129,7 +129,7 @@
       ${../experiments/ziggurat_cli_bench.c} -o $out/bin/bend2-full-cli-driver
     strip --strip-unneeded $out/bin/bend2-full-cli-driver
   '';
-  rustNative = pkgs.rustPlatform.buildRustPackage {
+  rustNative = rustPlatform.buildRustPackage {
     pname = "random-rust-bend2-comparison-probe";
     version = "0.4.0";
     src = ../.;

@@ -4,18 +4,18 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/product_paths.sh"
 set -u
 set -o pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [ "$(uname -s)" != Linux ]; then
-	echo "Roc native ABI: pinned upstream packaging currently supports Linux only."
+source "$root/tests/roc_native_setup.sh"
+if ! roc_native_host_supported; then
+	echo "Roc native ABI: no packaged compiler for this host."
 	exit 0
 fi
-source "$root/tests/roc_native_setup.sh"
 source "$root/tests/fixture-cleanup.sh"
 roc_native_setup || exit 1
 cd "$root" || exit 1
 zig build library --prefix "$RANDOM_TEST_ZIG_OUT" -Doptimize=ReleaseFast || exit 1
 export RANDOM_PROJECT_ROOT="$root"
-export RANDOM_ROC_SHARED_LIBRARY="$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.so"
-export RANDOM_ROC_ORACLE_LIBRARY="${RANDOM_ROC_ORACLE_LIBRARY:-$RANDOM_TEST_ZIG_OUT/lib/librandomz.so}"
+export RANDOM_ROC_SHARED_LIBRARY="$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.$ROC_SHARED_SUFFIX"
+export RANDOM_ROC_ORACLE_LIBRARY="${RANDOM_ROC_ORACLE_LIBRARY:-$RANDOM_TEST_ZIG_OUT/lib/librandomz.$ROC_SHARED_SUFFIX}"
 fixtures=0
 for fixture in "$root/tests/roc_native/"*.lua; do
 	luajit "$fixture" "$RANDOM_ROC_SHARED_LIBRARY" || exit 1
@@ -28,8 +28,13 @@ luajit -Ohotloop=1 -Ohotexit=1 "$root/tests/roc_native/selection-ffi-probe.lua" 
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/random-roc-consumer.XXXXXX")" || exit 1
 trap 'test_trash_on_exit "$work" "${RANDOM_TEST_TRASH_DIR:-${TMPDIR:-/tmp}/random-test-Trash}"' EXIT
-case "$(uname -m)" in x86_64) target=x86_64-linux-musl;; aarch64) target=aarch64-linux-musl;; *) exit 1;; esac
-zig cc -target "$target" -mcpu=baseline -O2 -DNDEBUG -static -pthread -Wl,--strip-all \
+case "$(uname -s)/$(uname -m)" in
+	Linux/x86_64) target=x86_64-linux-musl; link_flags=(-static -pthread -Wl,--strip-all) ;;
+	Linux/aarch64) target=aarch64-linux-musl; link_flags=(-static -pthread -Wl,--strip-all) ;;
+	Darwin/arm64) target=aarch64-macos.14.0; link_flags=(-Wl,-dead_strip) ;;
+	*) exit 1 ;;
+esac
+zig cc -target "$target" -mcpu=baseline -O2 -DNDEBUG "${link_flags[@]}" \
 	-I"$RANDOM_ROC_NATIVE_DIR/include" "$root/tests/roc_native/archive-consumer.c" \
 	"$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.a" -o "$work/consumer" || exit 1
 "$work/consumer" || exit 1
@@ -39,6 +44,27 @@ if [ "$status" -ne 1 ] || [ -n "$negative" ]; then echo "Roc archive negative ve
 guard="$(ulimit -c 0; "$work/consumer" guard 2>&1)"
 status=$?
 if [ "$status" -ne 134 ]; then echo "Roc optimized allocator guard did not abort (status $status): $guard" >&2; exit 1; fi
+
+# Check the actual loader surface on the same host that ran the consumers.
+if [ "$ROC_SHARED_SUFFIX" = dylib ]; then
+	[ "$(otool -D "$RANDOM_ROC_SHARED_LIBRARY" | tail -n 1)" = @rpath/librandomroc.dylib ] || exit 1
+	for product in "$RANDOM_ROC_SHARED_LIBRARY" "$RANDOM_ROC_NATIVE_DIR/bin/randomroc"; do
+		file "$product" | grep -q 'Mach-O.*arm64' || exit 1
+		dependencies="$(otool -L "$product" | awk 'NR > 1 {print $1}')" || exit 1
+		case "$dependencies" in
+			/usr/lib/libSystem.B.dylib|$'@rpath/librandomroc.dylib\n/usr/lib/libSystem.B.dylib') ;;
+			*) echo "Unexpected Roc Mach-O dependencies: $dependencies" >&2; exit 1 ;;
+		esac
+	done
+	exports="$(nm -gjU "$RANDOM_ROC_SHARED_LIBRARY" | sed 's/^_//' | sort)" || exit 1
+	for symbol in $(sed -n 's/^RANDOMROC_API .* \(randomroc_[a-z0-9_]*\)(.*/\1/p' "$RANDOM_ROC_NATIVE_DIR/include/randomroc.h"); do
+		if ! grep -Fxq "$symbol" <<<"$exports"; then
+			echo "Roc Mach-O product missing ABI export: $symbol" >&2; exit 1
+		fi
+	done
+	echo "Roc native Mach-O ABI passed, including the optimized guard and negative archive vectors."
+	exit 0
+fi
 
 # Inspect actual ELF artifacts, not their producer's claimed build flags.
 segments="$(readelf -lW "$RANDOM_ROC_SHARED_LIBRARY")" || exit 1

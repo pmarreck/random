@@ -7,6 +7,7 @@ set -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here" || exit 1
 IFS=$' \t\n'
+source "$here/tests/roc_native_setup.sh"
 
 mode=full
 case "${1-}" in
@@ -21,7 +22,7 @@ case "${1-}" in
 			'Usage: ./bm [--quick|--check|--simd [--check]|--ziggurat|--bend2 [profile options]]' \
 			'' \
 			'Benchmarks byte-identical deterministic work through random (LuaJIT),' \
-			'randomz (Zig/C), randomr (Rust), randoml (Lean), and randomroc (Roc, Linux).' \
+			'randomz (Zig/C), randomr (Rust), randoml (Lean), and randomroc (where packaged).' \
 			'Rust timing bypasses only the' \
 			'Nix self-test wrapper; the packaged CLI remains in the parity check.' \
 			'Parity payloads stream through SHA-256 and are never written to disk.' \
@@ -64,7 +65,7 @@ if [ "${BM_SKIP_BUILD:-0}" != 1 ]; then
 	zig_options=()
 	[ "$(uname -s)" != Linux ] || zig_options=(--variant gnu)
 	"$here/build" --impl zig "${zig_options[@]}" || exit 1
-	[ "$(uname -s)" != Linux ] || "$here/build" --impl roc || exit 1
+	if roc_native_host_supported; then "$here/build" --impl roc || exit 1; fi
 fi
 
 lua_product="$("$here/build-support/product-path" luajit)" || exit 1
@@ -81,14 +82,13 @@ rust_timing_cli="${BM_RUST_TIMING_CLI:-$rust_product/libexec/randomr}"
 implementations=(luajit zig rust lean)
 parity_executables=("$lua_cli" "$zig_cli" "$rust_cli" "$lean_cli")
 timing_executables=("$lua_cli" "$zig_cli" "$rust_timing_cli" "$lean_cli")
-if [ "$(uname -s)" = Linux ] || [ -n "${BM_ROC_CLI:-}" ]; then
+if roc_native_host_supported || [ -n "${BM_ROC_CLI:-}" ]; then
 	roc_cli="${BM_ROC_CLI:-}"
 	if [ -z "$roc_cli" ] && [ "${BM_SKIP_BUILD:-0}" != 1 ]; then
 		roc_cli="$("$here/build-support/product-path" roc)/bin/randomroc"
 	fi
 	if [ -z "$roc_cli" ]; then
 		root="$here"
-		source "$here/tests/roc_native_setup.sh"
 		roc_native_setup || exit 1
 		roc_cli="$RANDOM_ROC_NATIVE_DIR/bin/randomroc"
 	fi

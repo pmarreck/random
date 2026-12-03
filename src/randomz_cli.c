@@ -1,4 +1,8 @@
 #define _GNU_SOURCE
+#if (defined(__sun) || defined(__illumos__)) && !defined(__EXTENSIONS__)
+/* SunOS headers otherwise hide POSIX declarations in strict C11 mode. */
+#define __EXTENSIONS__ 1
+#endif
 
 #include "randomz.h"
 #include "distribution_view.h"
@@ -316,6 +320,16 @@ static const char *platform_name(void)
 	return "OSX";
 #elif defined(__linux__)
 	return "Linux";
+#elif defined(__DragonFly__)
+	return "DragonFlyBSD";
+#elif defined(__FreeBSD__)
+	return "FreeBSD";
+#elif defined(__NetBSD__)
+	return "NetBSD";
+#elif defined(__OpenBSD__)
+	return "OpenBSD";
+#elif defined(__sun) || defined(__illumos__)
+	return "Solaris/illumos";
 #else
 	return "Unknown";
 #endif

@@ -4,6 +4,7 @@
 set -u
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$root/tests/roc_native_setup.sh"
 if [ "${1-}" = --ziggurat ]; then shift; exec "$root/experiments/stats-ziggurat" "$@"; fi
 lua_cli="${RANDOM_STATS_LUA_CLI:-$root/luajit/random}"
 zig_options=()
@@ -17,7 +18,7 @@ usage() {
 Usage: ./stats [--all | --lua | --c | --rust | --lean | --roc | --bend | --cli PATH | --ziggurat [N]]
 
 Runs raw-stream and distribution sanity checks without writing sample data to
-disk. Default: all available implementations, including Roc on Linux and Bend
+disk. Default: all available implementations, including Roc on packaged hosts and Bend
 when RANDOM_STATS_BEND_CLI is set. Use --bend to build and check Bend alone.
 --ziggurat compares three experimental samplers across four shapes (default 96M).
 
@@ -55,7 +56,7 @@ case "${1:---all}" in
 esac
 
 if [ "${1:---all}" = --roc ] ||
-   { [ "${1:---all}" = --all ] && [ "$(uname -s)" = Linux ]; }; then
+   { [ "${1:---all}" = --all ] && roc_native_host_supported; }; then
 	if [ "${RANDOM_STATS_SKIP_BUILD:-0}" != 1 ]; then "$root/build" --impl roc >&2 || exit 1; fi
 	roc_cli="${RANDOM_STATS_ROC_CLI:-$("$root/build-support/product-path" roc)/bin/randomroc}"
 	targets+=("Roc core / C FFI:$roc_cli")

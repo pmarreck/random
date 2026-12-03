@@ -7,10 +7,10 @@ Count :: { magnitude : List(U8) }.{
 	zero = { magnitude: [] }
 
 	from_bytes : List(U8) -> Count
-	from_bytes = |bytes| {
+	from_bytes = |input| {
 		var $trimmed = []
 		var $started = Bool.False
-		for byte in bytes.rev() {
+		for byte in input.rev() {
 			if byte != 0 or $started {
 				$trimmed = $trimmed.append(byte)
 				$started = Bool.True
