@@ -15,6 +15,7 @@ import ./Selection.bend as Selection
 import ./PowerLaws.bend as PowerLaws
 import ./Binomial.bend as Binomial
 import ./StudentT.bend as StudentT
+import ./FuzzRanges.bend as FuzzRanges
 
 def new_seed(material: List<&2, U32>) -> Result<&2, &2, U32, Core.Stream>:
 	Core.new_seed(material)
@@ -54,6 +55,14 @@ def normal(mean: Fixed.Fixed, stddev: Fixed.Fixed) -> Draw.Program(Fixed.Fixed):
 
 def range(first: Core.Wide, last: Core.Wide) -> Draw.Program(Core.Wide):
 	Sampler.range(first, last)
+
+def edge_biased(+lo: Core.Wide, +hi: Core.Wide) -> Draw.Program(Core.Wide):
+	do Draw.Program<Core.Wide>:
+		points : List<&2, Core.Wide> <- Draw.checked(&2, List<&2, Core.Wide>, FuzzRanges.anchors(lo, hi))
+		FuzzRanges.edge(lo, hi, points)
+
+def log_uniform(lo: Core.Wide, hi: Core.Wide) -> Draw.Program(Core.Wide):
+	FuzzRanges.log_uniform(lo, hi)
 
 def normal_int(first: Core.Wide, last: Core.Wide) -> Draw.Program(Core.Wide):
 	Sampler.normal_int(first, last)

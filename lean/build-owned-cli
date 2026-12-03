@@ -14,7 +14,7 @@ else
 fi
 
 cd "$lean_dir"
-modules=(Native Blake3 Fixed Drbg ZigguratTables Ziggurat Distribution Geometric PowerLaws Binomial StudentT
+modules=(Native Blake3 Fixed Drbg ZigguratTables Ziggurat Distribution Geometric PowerLaws Binomial StudentT FuzzRanges
 	Decimal Curve GeneratedCharts Chart CliOptions CliSource State Shuffle Cli)
 facets=()
 objects=()

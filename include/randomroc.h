@@ -28,7 +28,9 @@ typedef enum randomroc_distribution {
 	RANDOMROC_DISTRIBUTION_GAMMA = 7, RANDOMROC_DISTRIBUTION_WEIBULL = 8,
 	RANDOMROC_DISTRIBUTION_PARETO = 9, RANDOMROC_DISTRIBUTION_ZIPF = 10,
 	RANDOMROC_DISTRIBUTION_BINOMIAL = 11, RANDOMROC_DISTRIBUTION_CAUCHY = 12,
-	RANDOMROC_DISTRIBUTION_STUDENT_T = 13
+	RANDOMROC_DISTRIBUTION_STUDENT_T = 13,
+	RANDOMROC_DISTRIBUTION_EDGE_BIASED = 14,
+	RANDOMROC_DISTRIBUTION_LOG_UNIFORM = 15
 } randomroc_distribution;
 
 /* Integer-only canonical value m * 2^(e-62), with zero represented by 0/0.
@@ -92,6 +94,10 @@ RANDOMROC_API int randomroc_drbg_u32(randomroc_drbg *, uint32_t *);
 RANDOMROC_API int randomroc_drbg_u64(randomroc_drbg *, uint64_t *);
 RANDOMROC_API void randomroc_drbg_zeroize(randomroc_drbg *);
 RANDOMROC_API int randomroc_distribution_curve(int, randomroc_fixed, randomroc_fixed, uint16_t *, size_t, size_t *, randomroc_fixed *, randomroc_fixed *);
+typedef struct randomroc_edge_plan { int64_t lo, hi, anchors[320]; size_t count; } randomroc_edge_plan;
+RANDOMROC_API int randomroc_edge_prepare(int64_t, int64_t, randomroc_edge_plan *);
+RANDOMROC_API int randomroc_edge_biased(randomroc_fill_fn, void *, const randomroc_edge_plan *, int64_t *);
+RANDOMROC_API int randomroc_log_uniform(randomroc_fill_fn, void *, int64_t, int64_t, int64_t *);
 /* Modes 0 (AUTO), 1 (SCALAR), and 2 (SIMD) use identical scalar Roc plans;
  * SIMD requests use the portable fallback (there is no Roc vector backend).
  * Constant auxiliary batch storage; no prefetch. On a callback failure,

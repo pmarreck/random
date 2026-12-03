@@ -1,6 +1,7 @@
 import Randoml.Distribution
 import Randoml.Geometric
 import Randoml.PowerLaws
+import Randoml.FuzzRanges
 import Randoml.Binomial
 import Randoml.StudentT
 import Randoml.Native
@@ -234,6 +235,18 @@ def zipf (source : Source) (plan : Zipf) : IO (Result Int) := do
   let drawRange := fun current start stop => ExceptT.mk (range current start stop)
   let draw := fun current => ExceptT.mk (uniform current)
   match ← (plan.sampleWith drawRange draw (availableFuel source 8) source).run with
+  | .error message => pure (.error message)
+  | .ok none => pure (.error "RNG core failed: position overflow")
+  | .ok (some outcome) => pure (.ok outcome)
+
+def edgeBiased (source : Source) (lo hi : Int) (points : Array Int) : IO (Result Int) :=
+  (FuzzRanges.edgeWith (fun state start stop => ExceptT.mk (range state start stop))
+    source lo hi points).run
+
+def logUniform (source : Source) (lo hi : Int) : IO (Result Int) := do
+  if lo < 1 ∨ !FuzzRanges.validBounds lo hi then return .error "log-uniform sizes must be positive"
+  let draw := fun state start stop => ExceptT.mk (range state start stop)
+  match ← (FuzzRanges.logarithmicWith draw lo hi (availableFuel source 4) source).run with
   | .error message => pure (.error message)
   | .ok none => pure (.error "RNG core failed: position overflow")
   | .ok (some outcome) => pure (.ok outcome)

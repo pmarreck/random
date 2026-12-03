@@ -26,6 +26,20 @@ pub enum Mode {
 	Binomial,
 	Cauchy,
 	StudentT,
+	EdgeBiased,
+	LogUniform,
+}
+
+impl Mode {
+	pub fn fuzz(self) -> bool {
+		matches!(self, Self::EdgeBiased | Self::LogUniform)
+	}
+	pub fn accepts_range(self) -> bool {
+		matches!(self, Self::Uniform | Self::Normal) || self.fuzz()
+	}
+	pub fn default_first(self) -> i64 {
+		i64::from(self == Self::LogUniform)
+	}
 }
 
 #[derive(Debug)]
@@ -52,6 +66,7 @@ pub struct Options {
 	pub state_stdout: bool,
 	pub delimiter: String,
 	pub random_source: Option<PathBuf>,
+	pub dice: crate::dice_io::DiceOptions,
 	pub count: Option<i64>,
 	pub stream: bool,
 	pub seed: Option<[u8; 32]>,
@@ -70,6 +85,7 @@ pub struct Options {
 	pub trials: Option<u32>,
 	pub location: Option<(Fixed, String)>,
 	pub zipf_plan: Option<Zipf>,
+	pub edge_plan: Option<Box<randomr::EdgeBiased>>,
 }
 
 impl Options {
@@ -98,6 +114,7 @@ impl Options {
 			state_stdout: false,
 			delimiter: "\n".to_owned(),
 			random_source: None,
+			dice: Default::default(),
 			count: None,
 			stream: false,
 			seed: None,
@@ -116,6 +133,7 @@ impl Options {
 			trials: None,
 			location: None,
 			zipf_plan: None,
+			edge_plan: None,
 		}
 	}
 
@@ -161,6 +179,42 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 			"--normalized" | "-n" => options.select(Mode::Normal),
 			"--exponential" => options.select(Mode::Exponential),
 			"--cauchy" => options.select(Mode::Cauchy),
+			"--edge-biased" => options.select(Mode::EdgeBiased),
+			"--log-uniform" => options.select(Mode::LogUniform),
+			"--dice" | "--dice-only" => {
+				let value = next(
+					args,
+					&mut index,
+					"dice shape must be MdN (1..4096 rolls, 2..4294967295 sides)",
+				)?;
+				options.dice.set_shape(value, argument == "--dice-only")?;
+				options.deterministic = true;
+				options.generation_seen = true;
+			}
+			"--dice-unordered" => {
+				options.dice.unordered = true;
+				options.generation_seen = true;
+			}
+			"--dice-source" => {
+				options.dice.set_path(next(
+					args,
+					&mut index,
+					"--dice-source requires one explicit file path",
+				)?)?;
+				options.generation_seen = true;
+			}
+			_ if argument.starts_with("--dice=") || argument.starts_with("--dice-only=") => {
+				let (flag, value) = argument
+					.split_once('=')
+					.expect("matched attached dice option");
+				options.dice.set_shape(value, flag == "--dice-only")?;
+				options.deterministic = true;
+				options.generation_seen = true;
+			}
+			_ if argument.starts_with("--dice-source=") => {
+				options.dice.set_path(&argument[14..])?;
+				options.generation_seen = true;
+			}
 			"--poisson" => options.select(Mode::Poisson),
 			"--geometric" => options.select(Mode::Geometric),
 			"--log-normal" => options.select(Mode::LogNormal),
@@ -344,6 +398,17 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 	}
 
 	let state_requested = state_text.is_some() || state_stdin;
+	if options.dice.shape.is_some() {
+		let env_seed = env::var_os("DRANDOMR_SEED").is_some_and(|seed| !seed.is_empty());
+		if options.seed.is_some() || state_requested || env_seed {
+			return Err("dice modes cannot be combined with a seed or continuation".to_owned());
+		}
+		if options.dice.only && (options.random_source.is_some() || options.no_wait) {
+			return Err("--dice-only cannot use an OS entropy option".to_owned());
+		}
+	} else if options.dice.unordered || options.dice.path.is_some() {
+		return Err("dice modifiers require --dice or --dice-only".to_owned());
+	}
 	if state_requested && options.seed.is_some() {
 		return Err("--state/--resume and --seed are mutually exclusive".to_owned());
 	}
@@ -382,13 +447,13 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 		}
 	}
 
-	if options.view && !positional.is_empty() {
+	if options.view && !positional.is_empty() && !options.mode.fuzz() {
 		return Err("--view does not accept a range".to_owned());
 	}
 	if positional.len() > 1 {
 		return Err("expected at most one range (dN, M-N, M..N, or M...N)".to_owned());
 	}
-	if !positional.is_empty() && !matches!(options.mode, Mode::Uniform | Mode::Normal) {
+	if !positional.is_empty() && !options.mode.accepts_range() {
 		return Err("ranges do not apply to the selected distribution".to_owned());
 	}
 	if !positional.is_empty()
@@ -412,6 +477,17 @@ pub fn parse(args: &[String], program: &str) -> Result<Options, String> {
 	}
 	if options.mode_count > 1 {
 		return Err("only one distribution type can be specified".to_owned());
+	}
+	if options.mode == Mode::LogUniform && options.range.is_some_and(|(start, _)| start < 1) {
+		return Err("log-uniform sizes must be positive".to_owned());
+	}
+	if options.view
+		&& options.mode.fuzz()
+		&& options
+			.range
+			.is_some_and(|(start, end)| start > end || end - start >= crate::MAX_EXACT_INTEGER)
+	{
+		return Err("fuzz chart range must be ordered and contain at most 2^53 values".to_owned());
 	}
 	if options.chart_flag && !options.view {
 		return Err(

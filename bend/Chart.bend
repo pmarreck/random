@@ -6,6 +6,7 @@ import ./Fixed.bend as Fixed
 import ./Count.bend as Count
 import ./Decimal.bend as Decimal
 import ./Geometric.bend as Geometric
+import ./FuzzRanges.bend as FuzzRanges
 
 type Chart is Data:
 	Chart{heights: List<&2, U32>, minimum: Fixed.Fixed, maximum: Fixed.Fixed, discrete: Bool}
@@ -569,6 +570,78 @@ def student_checked(+df: Fixed.Fixed, +scale: Fixed.Fixed, +location: Fixed.Fixe
 		hi : Fixed.Fixed <- Fixed.add(location, span)
 		return Chart{heights, lo, hi, False{}}
 
+type Through is Data:
+	Through{hit: Bool, rest: List<&2, Core.Wide>}
+
+def through(points: List<&2, Core.Wide>, +boundary: Core.Wide, +hit: Bool) -> Through:
+	match points:
+		case Nil{}:
+			Through{hit, Nil{}}
+		case Con{+head, +tail}:
+			Fixed.branch(Through, FuzzRanges.less(boundary, head), u => Through{hit, Con{head, tail}}, u => through(tail, boundary, True{}))
+
+def midpoint(+lo: Core.Wide, +span: Core.Wide, +index: Nat, +den: Nat) -> Core.Wide:
+	+left : Core.Wide = FuzzRanges.grid(index, den, span)
+	+right : Core.Wide = FuzzRanges.grid(Nat.add(index, 1n), den, span)
+	Core.u64_add(lo, Core.u64_add(left, Fixed.shr(Core.u64_sub(right, left), 1n)))
+
+def visit_through(result: Through, +baseline: U32, visit: List<&2, Core.Wide> -> List<&2, U32>) -> List<&2, U32>:
+	match result:
+		case Through{hit, rest}:
+			Con{Core.choose_word(hit, 65535, baseline), visit(rest)}
+
+def edge_heights(fuel: Nat, +index: Nat, +den: Nat, +lo: Core.Wide, +span: Core.Wide, +baseline: U32, +points: List<&2, Core.Wide>) -> List<&2, U32>:
+	match fuel:
+		case 0n:
+			Nil{}
+		case 1n+rest:
+			+boundary : Core.Wide = Fixed.branch(Core.Wide, Nat.is_eq(index, den), u => Core.u64_add(lo, span), u => midpoint(lo, span, index, den))
+			visit_through(through(points, boundary, False{}), baseline, next =>
+				edge_heights(rest, Nat.add(index, 1n), den, lo, span, baseline, next))
+
+def log_heights(fuel: Nat, +index: Nat, +den: Nat, +a: Fixed.Fixed, +lo: Core.Wide, +span: Core.Wide) -> Result<&2, &2, U32, List<&2, U32>>:
+	match fuel:
+		case 0n:
+			Done{Nil{}}
+		case 1n+rest:
+			do Result<&2, &2, U32, List<&2, U32>>:
+				point : Fixed.Fixed <- Fixed.from_int(Core.u64_add(lo, FuzzRanges.grid(index, den, span)))
+				relative_mass : Fixed.Fixed <- Fixed.div(a, point)
+				h : U32 <- height(relative_mass)
+				tail : List<&2, U32> <- log_heights(rest, Nat.add(index, 1n), den, a, lo, span)
+				return Con{h, tail}
+
+def fuzz_edge(+lo: Core.Wide, +hi: Core.Wide, +span: Core.Wide, +count: Nat) -> Result<&2, &2, U32, List<&2, U32>>:
+	do Result<&2, &2, U32, List<&2, U32>>:
+		+points : List<&2, Core.Wide> <- FuzzRanges.anchors(lo, hi)
+		+n : Nat = List.length(&2, Core.Wide, points)
+		denominator : Fixed.Fixed <- Fixed.from_int(Core.u64_add(span, Count.nat_wide(Nat.add(n, 1n))))
+		ratio : Fixed.Fixed <- Fixed.div(Fixed.small(U32.from_nat(n)), denominator)
+		baseline : U32 <- height(ratio)
+		return edge_heights(count, 0n, Nat.sub(count, 1n), lo, span, baseline, points)
+
+def fuzz_curve(+edge: Bool, +a: Fixed.Fixed, +b: Fixed.Fixed, +lo: Core.Wide, +hi: Core.Wide, +capacity: Nat) -> Result<&2, &2, U32, Chart>:
+	+span : Core.Wide = Core.u64_sub(hi, lo)
+	+total : Core.Wide = Core.u64_add(span, Core.Wide{0, 1})
+	+discrete : Bool = Bool.not(Core.u64_lt(Count.nat_wide(capacity), total))
+	+count : Nat = Fixed.branch(Nat, discrete, u => U32.to_nat(Decimal.exponent_low(total)), u => capacity)
+	Fixed.branch(Result<&2, &2, U32, Chart>, Nat.is_eq(count, 1n), u => Done{Chart{Con{65535, Nil{}}, a, b, discrete}}, u => (
+		do Result<&2, &2, U32, Chart>:
+			heights : List<&2, U32> <- Fixed.branch(Result<&2, &2, U32, List<&2, U32>>, edge,
+				u => fuzz_edge(lo, hi, span, count), u => log_heights(count, 0n, Nat.sub(count, 1n), a, lo, span))
+			return Chart{heights, a, b, discrete}
+	))
+
+def fuzz_checked(+edge: Bool, +a: Fixed.Fixed, +b: Fixed.Fixed, +capacity: Nat) -> Result<&2, &2, U32, Chart>:
+	do Result<&2, &2, U32, Chart>:
+		+lo : Core.Wide = Fixed.to_int_trunc(a)
+		+hi : Core.Wide = Fixed.to_int_trunc(b)
+		+x : Fixed.Fixed <- Fixed.from_int(lo)
+		+y : Fixed.Fixed <- Fixed.from_int(hi)
+		valid : Bool = FuzzRanges.valid(lo, hi) && (edge || FuzzRanges.less(Core.Wide{0, 0}, lo)) &&
+			Bool.not(Fixed.less(a, x) || Fixed.less(x, a) || Fixed.less(b, y) || Fixed.less(y, b))
+		Count.guard(Chart, valid, u => fuzz_curve(edge, a, b, lo, hi, capacity))
+
 def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<&2, &2, U32, Chart>:
 	Count.guard(Chart, Fixed.valid(a) && Fixed.valid(b) && Nat.is_ge(count, 2n) && Nat.is_le(count, 4096n), u =>
 		Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 1), u => normal_checked(a, b, count),
@@ -581,6 +654,8 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 11), u => binomial_checked(a, b, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 12), u => student_checked(Fixed.one(), b, a, count),
 		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 13), u => student_checked(a, b, Fixed.zero(), count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 14), u => fuzz_checked(True{}, a, b, count),
+		u => Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 15), u => fuzz_checked(False{}, a, b, count),
 		u => Count.guard(Chart, Fixed.is_zero(b), u =>
 			Fixed.branch(Result<&2, &2, U32, Chart>, U32.is_eq(kind, 2), u => (
 				do Result<&2, &2, U32, Chart>:
@@ -594,4 +669,4 @@ def sample(+kind: U32, +a: Fixed.Fixed, +b: Fixed.Fixed, +count: Nat) -> Result<
 				do Result<&2, &2, U32, Chart>:
 					prepared : Geometric.Prepared <- Geometric.prepare(a)
 					geometric(a, count)
-			), u => Fail{1})))))))))))))))
+			), u => Fail{1})))))))))))))))))

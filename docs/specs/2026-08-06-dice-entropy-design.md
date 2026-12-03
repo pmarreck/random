@@ -1,7 +1,7 @@
 # Physical dice entropy design
 
-Status: proposed for post-shipment implementation; no CLI in this document is
-implemented yet.
+Scope: physical seed input for LuaJIT, Zig/C and Rust. All implementations
+can replay the emitted seed through the ordinary sequential seed interface.
 
 ## Goal
 
@@ -21,7 +21,7 @@ printed seed requires neither the dice transcript nor another entropy draw.
   with 32 fresh bytes from the normal OS backend.
 - `--dice-only MdN` is the explicit, conspicuous no-OS-source mode. It is
   rejected unless the conservative nominal min-entropy reaches 256 bits.
-- `--dice-unordered MdN` accepts a simultaneously rolled collection, sorts it
+- `--dice-unordered` accepts a simultaneously rolled collection, sorts it
   before framing, and credits only the lower unordered min-entropy described
   below. It modifies either dice mode rather than being an implicit behavior.
 - `--dice-source PATH` reads the transcript from an explicit file for tests or
@@ -29,7 +29,9 @@ printed seed requires neither the dice transcript nor another entropy draw.
   roll secrets must not appear in shell history or process listings.
 
 Interactive entry uses the controlling terminal rather than ordinary stdin,
-which may already contain `--choose`, `--shuffle`, or `--weighted` data. Each
+which may already contain `--choose`, `--shuffle`, or `--weighted` data. A
+blank line terminates an interactive transcript; an explicit file is read
+through EOF. Each
 value must be in `1..N`; EOF, an extra value, a missing value, or invalid text
 fails the invocation. The prompt tells the user before the first roll to choose
 their rule for cocked or off-table dice and then apply it consistently—never
@@ -82,8 +84,10 @@ roll[0..M]: u32be each (sorted first only for a sorted mode)
 OS bytes:   exactly 32 bytes, present only for modes 1 and 2
 ```
 
-The implementation restricts M and N to what this framing can represent and N
-to at least 2. It derives 32 bytes with BLAKE3 derive-key context
+The implementation uses 1–4096 rolls, 2–4294967295 sides, and bounded input
+of at most `11*M + 4096` bytes. The additional cap prevents pathological
+whitespace or transcript size from causing unbounded buffering. Faces and
+shape components are unsigned decimal ASCII. It derives 32 bytes with BLAKE3 derive-key context
 `random dice entropy 2026-08-06 v1` over that complete frame. The distinct mode
 byte prevents dice-only and combined transcripts from sharing an input domain.
 The resulting bytes then enter the existing DRBG seed KDF.
@@ -93,6 +97,15 @@ threshold-satisfying `--dice-only` invocation may proceed without it. The
 sources are not XORed, truncated, or accepted after a partial read. BLAKE3
 provides an unambiguous robust combiner and domain separation; it does not add
 entropy to weak inputs.
+
+The displayed entropy credit is the integer floor. Admission compares the
+exact positive integers `N^M * (q!)^N * (q+1)^r` and `M! * 2^256` in
+unordered mode (`q=M//N`, `r=M%N`); ordered mode uses `N^M >= 2^256`.
+No floating logarithm or approximate answer is used at the admission threshold.
+Combined mode normally uses the OS API. An explicit `--random-source` replaces
+that input for fixtures or caller-controlled bytes, and still must supply all
+32 bytes. Dice-only refuses any OS-source option. A seed, seed environment
+override, or continuation cannot be combined with physical collection.
 
 ## Controls required before implementation is complete
 

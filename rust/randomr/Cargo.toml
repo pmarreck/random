@@ -19,4 +19,4 @@ entropy = ["std", "dep:getrandom", "dep:libc"]
 blake3.workspace = true
 getrandom = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
-zeroize.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }

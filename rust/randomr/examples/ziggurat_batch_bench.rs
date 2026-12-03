@@ -1,26 +1,12 @@
 //! Opt-in shared-engine probe. Expected checksums come from the independent
 //! experimental FFI array oracle, never from the implementation being timed.
-use randomr::{Drbg, Fixed};
+#![deny(unsafe_code)]
 
-fn clock(kind: libc::clockid_t) -> u64 {
-	let mut t = libc::timespec {
-		tv_sec: 0,
-		tv_nsec: 0,
-	};
-	// SAFETY: writable timespec; only the supported checked clock IDs are used.
-	assert_eq!(
-		unsafe { libc::clock_gettime(kind, &mut t) },
-		0,
-		"clock failed"
-	);
-	assert!(t.tv_sec >= 0 && (0..1_000_000_000).contains(&t.tv_nsec));
-	u64::try_from(t.tv_sec)
-		.unwrap()
-		.checked_mul(1_000_000_000)
-		.unwrap()
-		.checked_add(u64::try_from(t.tv_nsec).unwrap())
-		.unwrap()
-}
+#[allow(unsafe_code, dead_code)]
+mod bench_metrics;
+
+use bench_metrics::{CLOCK, cpu_ns, wall_ns};
+use randomr::{Drbg, Fixed};
 
 fn checksum(auto: bool, count: usize, seed: u64) -> u64 {
 	let mut material = [0; 32];
@@ -50,13 +36,13 @@ fn checksum(auto: bool, count: usize, seed: u64) -> u64 {
 
 fn measure(auto: bool, count: usize, seed: u64, oracle: u64) -> (u64, u64) {
 	let mut checks = [0; 8];
-	let w0 = clock(libc::CLOCK_MONOTONIC);
-	let c0 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
+	let w0 = wall_ns();
+	let c0 = cpu_ns();
 	for check in &mut checks {
 		*check = checksum(auto, count, seed);
 	}
-	let c1 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
-	let w1 = clock(libc::CLOCK_MONOTONIC);
+	let c1 = cpu_ns();
+	let w1 = wall_ns();
 	for check in checks {
 		assert_eq!(check, oracle, "incorrect timed work");
 	}
@@ -85,7 +71,7 @@ fn main() {
 	let expected: Vec<u64> = args[4].split(',').map(|s| s.parse().unwrap()).collect();
 	assert_eq!(sizes.len(), expected.len());
 	println!(
-		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"Release\",\"clock\":\"checked clock_gettime process CPU and monotonic\",\"allocator_coverage\":\"fixed DRBG and 1024-item scratch; argv allocation excluded\",\"rows\":["
+		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"Release\",\"clock\":\"{CLOCK}\",\"allocator_coverage\":\"fixed DRBG and 1024-item scratch; argv allocation excluded\",\"rows\":["
 	);
 	for (index, (&n, &oracle)) in sizes.iter().zip(&expected).enumerate() {
 		assert!(n > 0);

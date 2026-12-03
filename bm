@@ -157,6 +157,8 @@ case_names=(
 	binomial
 	cauchy
 	student_t
+	edge_biased
+	log_uniform
 )
 case_arguments=(
 	"-d --seed 42 --binaryoutput --count $raw_bytes"
@@ -180,6 +182,8 @@ case_arguments=(
 	"-d --seed 42 --binomial=625 --probability=0.27 --count $count"
 	"-d --seed 42 --cauchy --location=-2 --scale=3 --count $count"
 	"-d --seed 42 --student-t=7.5 --scale=0.5 --count $count"
+	"-d --seed 42 --edge-biased -1000..1000 --count $count"
+	"-d --seed 42 --log-uniform 3..1048577 --count $count"
 )
 
 require_command sha256sum

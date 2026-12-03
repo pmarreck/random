@@ -1,4 +1,10 @@
 //! Verified-work comparison adapter; all generation goes through the public API.
+#![deny(unsafe_code)]
+
+#[allow(unsafe_code, dead_code)]
+mod bench_metrics;
+
+use bench_metrics::{RSS_METHOD, cpu_ns, peak_rss_bytes, wall_ns};
 use randomr::{Drbg, Fixed, Geometric, range};
 
 struct Parameters {
@@ -16,26 +22,6 @@ struct Parameters {
 fn integer_hash(hash: u32, value: i64) -> u32 {
 	let bits = value as u64;
 	(hash.rotate_left(5) ^ bits as u32).rotate_left(5) ^ (bits >> 32) as u32
-}
-
-fn clock(kind: libc::clockid_t) -> u64 {
-	let mut stamp = libc::timespec {
-		tv_sec: 0,
-		tv_nsec: 0,
-	};
-	// SAFETY: the pointer is writable and both callers pass supported clock IDs.
-	assert_eq!(
-		unsafe { libc::clock_gettime(kind, &mut stamp) },
-		0,
-		"clock failed"
-	);
-	assert!(stamp.tv_sec >= 0 && (0..1_000_000_000).contains(&stamp.tv_nsec));
-	u64::try_from(stamp.tv_sec)
-		.unwrap()
-		.checked_mul(1_000_000_000)
-		.unwrap()
-		.checked_add(u64::try_from(stamp.tv_nsec).unwrap())
-		.unwrap()
 }
 
 fn work(
@@ -193,8 +179,8 @@ fn main() {
 	let mut cpu = [0; 7];
 	let mut wall = [0; 7];
 	for sample in 0..7 {
-		let w0 = clock(libc::CLOCK_MONOTONIC);
-		let c0 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
+		let w0 = wall_ns();
+		let c0 = cpu_ns();
 		// Each copy starts at zero and must reproduce the independent checksum
 		// and cursor. Do not stretch a failed sample by retrying its timer.
 		if let Some(position) = batch_position {
@@ -208,8 +194,8 @@ fn main() {
 			}
 		}
 		let result = batch(&mut source, &params, kind, n, &mut out, repeats);
-		let c1 = clock(libc::CLOCK_PROCESS_CPUTIME_ID);
-		let w1 = clock(libc::CLOCK_MONOTONIC);
+		let c1 = cpu_ns();
+		let w1 = wall_ns();
 		assert_eq!(result, expected, "incorrect timed work");
 		if let Some(position) = batch_position {
 			assert_eq!(source.position(), position, "incorrect timed cursor");
@@ -222,19 +208,10 @@ fn main() {
 		wall[sample] = (w1 - w0) / u64::from(iterations);
 		assert!(cpu[sample] > 0 && wall[sample] > 0);
 	}
-	let status =
-		std::fs::read_to_string("/proc/self/status").expect("Linux post-exec RSS required");
-	let line = status
-		.lines()
-		.find_map(|line| line.strip_prefix("VmHWM:"))
-		.unwrap();
-	let mut fields = line.split_whitespace();
-	let rss_kib: u64 = fields.next().unwrap().parse().unwrap();
-	assert_eq!(fields.next(), Some("kB"));
-	let rss_bytes = rss_kib.checked_mul(1024).unwrap();
+	let rss_bytes = peak_rss_bytes();
 	assert!(rss_bytes > 0);
 	let position = source.position();
 	println!(
-		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"optimized\",\"backend_build_mode\":\"Release\",\"allocator_coverage\":\"caller-owned output buffer; allocation counters unavailable; supplemental high-water RSS only\",\"rss_method\":\"Linux /proc/self/status VmHWM; supplemental approximate post-exec high water\",\"iterations\":{iterations},\"position\":\"{position}\",\"peak_rss_bytes\":{rss_bytes},\"rows\":[{{\"size\":{n},\"samples\":{{\"cpu_ns\":{cpu:?},\"wall_ns\":{wall:?}}}}}]}}"
+		"{{\"schema\":\"performance-measurement/v1\",\"correct\":true,\"build_mode\":\"optimized\",\"backend_build_mode\":\"Release\",\"allocator_coverage\":\"caller-owned output buffer; allocation counters unavailable; supplemental high-water RSS only\",\"rss_method\":\"{RSS_METHOD}\",\"iterations\":{iterations},\"position\":\"{position}\",\"peak_rss_bytes\":{rss_bytes},\"rows\":[{{\"size\":{n},\"samples\":{{\"cpu_ns\":{cpu:?},\"wall_ns\":{wall:?}}}}}]}}"
 	);
 }

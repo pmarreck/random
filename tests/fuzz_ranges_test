@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$root/tests/roc_native_setup.sh"
+source "$root/tests/bend_native_setup.sh"
+zig build library --prefix "$RANDOM_TEST_ZIG_OUT" -Doptimize=ReleaseFast
+case "$(uname -s)" in Darwin) suffix=dylib ;; *) suffix=so ;; esac
+libraries=(randomz "$RANDOM_TEST_ZIG_OUT/lib/librandomz.$suffix")
+if roc_native_host_supported; then
+	roc_native_setup
+	libraries+=(randomroc "$RANDOM_ROC_NATIVE_DIR/lib/librandomroc.$ROC_SHARED_SUFFIX")
+fi
+bend_native_setup
+libraries+=(randomb "$RANDOM_BEND_SHARED_LIBRARY")
+export LUA_PATH="$root/lib/?.lua;;"
+luajit "$root/tests/fuzz_ranges.lua"
+luajit "$root/tests/fuzz_ranges_ffi.lua" "${libraries[@]}"

@@ -288,6 +288,23 @@ int randomroc_cauchy(randomroc_fill_fn fill, void *source, randomroc_fixed locat
 	return randomroc_student_t(fill, source,
 		(randomroc_fixed){INT64_C(4611686018427387904), 0}, scale, location, out);
 }
+int randomroc_edge_prepare(int64_t lo, int64_t hi, randomroc_edge_plan *out) {
+	if (!out) return RANDOMROC_INVALID_ARGUMENT;
+	randomroc_edge_plan plan = {.lo = lo, .hi = hi};
+	Context context = {.integers = plan.anchors, .capacity = 320, .written = &plan.count};
+	int status = call(&context, 35, (randomroc_fixed){0}, (randomroc_fixed){0}, lo, hi);
+	if (!status) *out = plan;
+	return status;
+}
+int randomroc_edge_biased(randomroc_fill_fn fill, void *source, const randomroc_edge_plan *plan, int64_t *out) {
+	if (!fill || !out || !plan || !plan->count || plan->count > 320) return RANDOMROC_INVALID_ARGUMENT;
+	Context context = {.fill = fill, .source = source, .integer = out,
+		.weights = plan->anchors, .weight_count = plan->count};
+	return call(&context, 36, (randomroc_fixed){0}, (randomroc_fixed){0}, plan->lo, plan->hi);
+}
+int randomroc_log_uniform(randomroc_fill_fn fill, void *source, int64_t lo, int64_t hi, int64_t *out) {
+	return integer_call(fill, source, 37, (randomroc_fixed){0}, lo, hi, out);
+}
 int randomroc_range(randomroc_fill_fn fill, void *source, int64_t first,
 	int64_t last, int64_t *out) {
 	return integer_call(fill, source, 6, (randomroc_fixed){0, 0}, first, last, out);

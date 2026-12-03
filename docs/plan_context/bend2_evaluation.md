@@ -291,8 +291,9 @@ unchanged throughout the investigation.
 
 ### Proposed v1
 
-Status: proposed for experiment. No production backend, CLI flag, or stream
-format change has been approved.
+Status: the owner approved qualifying the library-only keyed-BLAKE3 experiment
+on December 2, 2026. No new CLI flag, production backend, noncryptographic
+source, or sequential stream format change has been approved.
 
 #### Proposed contract
 
@@ -361,6 +362,50 @@ scope excludes new CLI flags, public key export, and a second state schema.
    cryptographic security. If no speed gain matters end to end, keep the
    existing cryptographic primitive only.
 
-Decision requested: qualify the keyed-BLAKE3 library experiment first, keeping
-fast sources as measured comparators, or defer the feature. A separate review
-and decision would be needed to expose a noncryptographic mode.
+Decision: qualify the keyed-BLAKE3 library experiment first, keeping fast
+sources as measured comparators only. A separate review and decision would be
+needed to expose a noncryptographic mode.
+
+### Qualification result (2026-12-02)
+
+The experimental entry points are `randomz_experimental_event_drbg_init` in
+the Zig C library and `randomr::Drbg::new_experimental_event` in Rust. Both
+match independent `b3sum` 1.8.7 vectors for a namespace containing NUL, a
+reversed numeric ID, and the 255-byte namespace boundary. Tests also cover
+chunking, seeking, skipped/reordered events, extra draws at one address,
+parallel callers, invalid-input refusal, and the unchanged seed-42 stream.
+
+Reproduce the benchmark with `nix develop .#rust -c cargo run --locked --release
+-p randomr --example event_rng_bench`. It consumes the same Rust samplers and
+does not write random payloads. The five-run median includes address encoding,
+construction and consumption. For each input schedule, every repetition must
+match untimed output checksums and exact byte counts; independently checked
+Philox vectors and a deliberately non-isolated sequential control ensure the
+comparison isn't vacuous. The four-lane test uses independent caller-owned
+streams rather than sharing a mutable generator.
+
+On an AMD Threadripper 3990X, Rust 1.100.1 release, the observed single-lane
+ordered medians were approximately:
+
+| backend | one raw word | 64 raw words | 64 normalized draws |
+| --- | ---: | ---: | ---: |
+| Sequential | 0.030 µs | 1.40 µs | 6.32 µs |
+| Fixed-packet seek | 2.12 µs | 2.21 µs | 7.13 µs |
+| BLAKE3 per byte request | 0.113 µs | 5.89 µs | 14.79 µs |
+| BLAKE3 per-event XOF | 2.97 µs | 2.79 µs | 7.80 µs |
+| Philox4x32-10 | 0.038 µs | 0.88 µs | 6.94 µs |
+
+These are exploratory timings, not a regression baseline; the slight
+one-word/64-word inversion is noise, not cheaper extra draws. For 64
+normalized draws, the addressed XOF took 8.62/2.06 µs per event in the sparse
+schedule and 7.80/2.08 µs including the rollback suffix with one/four lanes,
+with identical per-schedule checksums and byte counts. The sequential source
+cannot replay arbitrary events without a separate schedule/checkpoint system.
+The packet-seek comparison reserves 16,384 bytes per event and checks use
+against that budget; it makes no general rejection-stream isolation claim.
+Philox uses [published Random123 vectors](https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors),
+is benchmark-only, and has not been qualified as an entropy source. The
+separate Tiki four-round proposal was not measured because its exact source
+was unavailable in this worktree. There is no basis here to ship a new
+noncryptographic backend or change sequential defaults. Use addressed BLAKE3
+when isolation matters, not as a faster sequential stream.

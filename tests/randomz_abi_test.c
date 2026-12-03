@@ -223,6 +223,35 @@ int main(void)
 	CHECK(randomz_weibull(zero_word, &calls, one, one, &sampled) == RANDOMZ_OK);
 	CHECK(calls == 1 && sampled.m > 0 && sampled.e == 4); /* -ln(2^-32) lies in [16,32). */
 
+	const uint8_t ns[] = {'a', 'b', 0, 'c'};
+	uint8_t event[16] = {0};
+	event[15] = 1;
+	CHECK(randomz_experimental_event_drbg_init(&state, seed, ns, sizeof(ns), event) == RANDOMZ_OK);
+	CHECK(randomz_drbg_fill(&state, bytes, sizeof(bytes)) == RANDOMZ_OK);
+	CHECK(memcmp(bytes, (const uint8_t[]){0xc3, 0x12, 0xce, 0x72, 0xb3, 0x0b, 0x87, 0x50}, sizeof(bytes)) == 0);
+	const uint8_t transcript[] = "5 1 20 20 3\n";
+	uint32_t faces[5], nominal;
+	CHECK(randomz_dice_min_bits(5, 20, true, &nominal) == RANDOMZ_OK && nominal == 14);
+	CHECK(randomz_dice_parse_transcript(transcript, sizeof(transcript) - 1, 20, faces, 5) == RANDOMZ_OK);
+	const uint8_t os_bytes[32] = {0};
+	uint8_t derived[32];
+	CHECK(randomz_dice_seed(1, 20, faces, 5, os_bytes, derived, &nominal) == RANDOMZ_OK && nominal == 21);
+	CHECK(memcmp(derived, (const uint8_t[]){0x40, 0xa8, 0x01, 0x48, 0xce, 0xe9, 0x8f, 0xc3}, 8) == 0);
+	const int64_t weights[] = {0, 7, 0, 3};
+	int64_t choice = -1, weight_sum = -1;
+	uint8_t reason = 0;
+	CHECK(randomz_weight_add(7, 3, &weight_sum) == RANDOMZ_OK && weight_sum == 10);
+	CHECK(randomz_weighted_total(weights, 4, &weight_sum, &reason) == RANDOMZ_OK && weight_sum == 10);
+	CHECK(randomz_drbg_init(&state, seed) == RANDOMZ_OK);
+	CHECK(randomz_weighted_index(drbg_fill, &state, weights, 4, &choice, &reason) == RANDOMZ_OK);
+	CHECK(choice == 3 && state.position == 4);
+	randomz_edge_plan edges;
+	CHECK(randomz_edge_prepare(-10, 10, &edges) == RANDOMZ_OK && edges.count == 19);
+	CHECK(randomz_drbg_init(&state, seed) == RANDOMZ_OK);
+	CHECK(randomz_edge_biased(drbg_fill, &state, &edges, &choice) == RANDOMZ_OK && choice == -1 && state.position == 8);
+	CHECK(randomz_drbg_init(&state, seed) == RANDOMZ_OK);
+	CHECK(randomz_log_uniform(drbg_fill, &state, 1, 1024, &choice) == RANDOMZ_OK && choice == 1 && state.position > 0);
+
 	puts("randomz C ABI conformance PASSED: layout + every public symbol");
 	return 0;
 }

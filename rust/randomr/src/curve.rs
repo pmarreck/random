@@ -37,6 +37,10 @@ pub enum Distribution {
 	Cauchy,
 	/// Student-t density.
 	StudentT,
+	/// Mixed uniform and power-of-two boundary probability mass.
+	EdgeBiased,
+	/// Reciprocal weights over positive integer sizes.
+	LogUniform,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -98,6 +102,17 @@ impl Curve {
 			Distribution::Binomial => binomial_curve(first, second, count),
 			Distribution::Cauchy => student_t_curve(Fixed::from_i64(1), second, first, count),
 			Distribution::StudentT => student_t_curve(first, second, Fixed::ZERO, count),
+			Distribution::EdgeBiased | Distribution::LogUniform => {
+				let (lo, hi) = (first.to_i64_trunc(), second.to_i64_trunc());
+				if first != Fixed::from_i64(lo) || second != Fixed::from_i64(hi) {
+					return Err(Error::InvalidArgument);
+				}
+				if distribution == Distribution::EdgeBiased {
+					crate::EdgeBiased::new(lo, hi)?.curve(count)
+				} else {
+					crate::LogUniform::new(lo, hi)?.curve(count)
+				}
+			}
 		}
 	}
 }

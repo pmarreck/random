@@ -215,6 +215,8 @@ fn axis_legend(distribution: Distribution, curve: &Curve) -> Result<String, Stri
 			| Distribution::Geometric
 			| Distribution::Zipf
 			| Distribution::Binomial
+			| Distribution::EdgeBiased
+			| Distribution::LogUniform
 	) {
 		"mass"
 	} else {
@@ -249,7 +251,11 @@ fn sampled_curve(
 	let curve = Curve::sample(distribution, first, second, capacity)?;
 	let discrete = matches!(
 		distribution,
-		Distribution::Poisson | Distribution::Zipf | Distribution::Binomial
+		Distribution::Poisson
+			| Distribution::Zipf
+			| Distribution::Binomial
+			| Distribution::EdgeBiased
+			| Distribution::LogUniform
 	) && curve.x_max.to_i64_trunc() - curve.x_min.to_i64_trunc() < capacity as i64;
 	Ok((curve, discrete))
 }

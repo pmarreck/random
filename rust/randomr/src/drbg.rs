@@ -40,6 +40,36 @@ impl Drbg {
 		}
 	}
 
+	/// Open an experimental deterministic event stream at byte zero.
+	///
+	/// The namespace is 1–255 opaque bytes. Encode numeric event IDs in
+	/// big-endian order; reopening the same address intentionally replays it.
+	/// An event address contributes no entropy. This does not use or change
+	/// the sequential seed KDF, and does not define a new serialized state.
+	pub fn new_experimental_event(
+		seed_material: &[u8; 32],
+		namespace: &[u8],
+		event_id: &[u8; 16],
+	) -> Result<Self, Error> {
+		let length = u8::try_from(namespace.len()).map_err(|_| Error::InvalidArgument)?;
+		if length == 0 {
+			return Err(Error::InvalidArgument);
+		}
+		let master = {
+			let mut hasher = zeroize::Zeroizing::new(blake3::Hasher::new_derive_key(
+				"random event-addressed master v1",
+			));
+			hasher.update(seed_material);
+			zeroize::Zeroizing::new(hasher.finalize())
+		};
+		let mut addressed = zeroize::Zeroizing::new(blake3::Hasher::new_keyed(master.as_bytes()));
+		addressed.update(&[length]);
+		addressed.update(namespace);
+		addressed.update(event_id);
+		let key = zeroize::Zeroizing::new(addressed.finalize());
+		Self::from_state(*key.as_bytes(), 0)
+	}
+
 	/// Restore a derived key and byte position previously returned by [`Self::state`].
 	pub fn from_state(key: [u8; 32], position: u64) -> Result<Self, Error> {
 		let key = zeroize::Zeroizing::new(key);

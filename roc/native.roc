@@ -12,6 +12,7 @@ import random.Chart
 import random.Batch
 import random.Selection
 import random.PowerLaws
+import random.FuzzRanges
 import random.Binomial
 import random.StudentT
 
@@ -129,6 +130,20 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 	if op == 32 return integer!(Draw.from_try(PowerLaws.zipf_from_ends(a, first, Host.weights!()))
 		.and_then(|plan| plan.zipf()))
 	if op == 33 return integer!(Binomial.sample(first, a))
+	if op == 35 {
+		points = match FuzzRanges.anchors(first, last) {
+			Ok(prepared) => prepared
+			Err(_) => return 1
+		}
+		var $index = 0.U64
+		for point in points {
+			$index = $index + 1
+			Host.item!(point, $index - 1, $index)
+		}
+		return 0
+	}
+	if op == 36 return integer!(FuzzRanges.edge(first, last, Host.weights!()))
+	if op == 37 return integer!(FuzzRanges.log_uniform(first, last))
 	if op == 16 {
 		places = first.to_u64_wrap()
 		if places > capacity or capacity - places < 3 return 4
@@ -167,6 +182,8 @@ run! = |op, am, ae, bm, be, first, last, capacity| {
 			11 => Chart.Kind.Binomial
 			12 => Chart.Kind.Cauchy
 			13 => Chart.Kind.StudentT
+			14 => Chart.Kind.EdgeBiased
+			15 => Chart.Kind.LogUniform
 			_ => return 1
 		}
 		if capacity < 2 or capacity > 4096 return 1

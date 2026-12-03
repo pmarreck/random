@@ -1838,6 +1838,20 @@ verycommon:100"
 		echo "✓ Binomial, Cauchy, and Student-t vectors and cursors passed"
 	fi
 
+	(( tests++ ))
+	local edge_packet log_packet fuzz_single
+	edge_packet=$(random --edge-biased -10..10 --seed 42 -c 8 --state-stdout 2>/dev/null)
+	log_packet=$(random --log-uniform 1..1024 --seed 42 -c 8 --state-stdout 2>/dev/null)
+	fuzz_single=$(random --log-uniform 9007199254740992..9007199254740992 --seed 42 -c 1 --state-stdout 2>/dev/null)
+	if [[ "$edge_packet" != $'-1\n-7\n-7\n10\n-3\n5\n0\n9\n'*'"next_pos":"64","args":{"distribution":"edge-biased","range":"-10..10"'* ]] ||
+	   [[ "$log_packet" != $'1\n177\n4\n508\n79\n27\n6\n33\n'*'"next_pos":"128","args":{"distribution":"log-uniform","range":"1..1024"'* ]] ||
+	   [[ "$fuzz_single" != $'9007199254740992\n'*'"next_pos":"0"'* ]]; then
+		echo "✗ Fuzzing integer samples, cursor, or singleton diverged" >&2
+		(( fails++ ))
+	else
+		echo "✓ Edge-biased and log-uniform frozen samples and cursors passed"
+	fi
+
 	# Test 44: Multiple distributions error
 	(( tests++ ))
 	echo "Testing multiple distributions error..."
@@ -1887,6 +1901,12 @@ verycommon:100"
 		read -r -a power_args <<<"$bad_power_law"
 		(( tests++ ))
 		assert_clean_cli_error "$bad_power_law is rejected cleanly" random "${power_args[@]}" -c 1 || (( fails++ ))
+	done
+	local bad_fuzz bad_fuzz_args
+	for bad_fuzz in '--log-uniform 0..99' '--log-uniform -7..14' '--edge-biased -9007199254740992..1'; do
+		read -r -a bad_fuzz_args <<<"$bad_fuzz"
+		(( tests++ ))
+		assert_clean_cli_error "$bad_fuzz is rejected cleanly" random "${bad_fuzz_args[@]}" -c 1 || (( fails++ ))
 	done
 	for bad_tail in '--binomial=-1' '--binomial=2.5' '--binomial=2097153' \
 		'--binomial --probability 1.1' '--cauchy --location NaN' '--cauchy --scale 0' \

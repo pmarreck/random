@@ -346,6 +346,8 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         | "binomial" => pure Mode.binomial
         | "cauchy" => pure Mode.cauchy
         | "student-t" => pure Mode.studentT
+        | "edge-biased" => pure Mode.edgeBiased
+        | "log-uniform" => pure Mode.logUniform
         | _ => throw "state distribution is unsupported"
       options := { options with mode, modeCount := if mode == .uniform then 0 else 1 }
 
@@ -431,7 +433,7 @@ def apply (initial : Options) (input : ByteArray) : Except String Options := do
         let shape ← inheritFixed options.shape args "df"
         let scale ← inheritFixed options.scale args "scale"
         options := { options with shape, scale }
-    | .uniform => pure ()
+    | .uniform | .edgeBiased | .logUniform => pure ()
   for entry in [("stddev", options.stddev), ("rate", options.rate), ("scale", options.scale),
       ("lambda", options.lambda), ("alpha", options.alpha), ("beta", options.beta),
       ("shape", options.shape)] do

@@ -138,7 +138,8 @@
     doCheck = false;
     postBuild = ''
       find rust/randomr/src -type f -print0 | sort -z | xargs -0 sha256sum > source.sha256
-      sha256sum rust/randomr/examples/bend2_bench.rs rust/randomr/Cargo.toml Cargo.toml Cargo.lock >> source.sha256
+      sha256sum rust/randomr/examples/bend2_bench.rs rust/randomr/examples/bench_metrics/mod.rs \
+        rust/randomr/Cargo.toml Cargo.toml Cargo.lock >> source.sha256
     '';
     installPhase = ''
       runHook preInstall

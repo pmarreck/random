@@ -52,6 +52,10 @@ typedef struct randomb_zipf_plan {
 } randomb_zipf_plan;
 RANDOMB_API int randomb_zipf_prepare(randomb_fixed, uint32_t, randomb_zipf_plan *);
 RANDOMB_API int randomb_zipf(randomb_fill_fn, void *, const randomb_zipf_plan *, int64_t *);
+typedef struct randomb_edge_plan { int64_t lo, hi, anchors[320]; size_t count; } randomb_edge_plan;
+RANDOMB_API int randomb_edge_prepare(int64_t, int64_t, randomb_edge_plan *);
+RANDOMB_API int randomb_edge_biased(randomb_fill_fn, void *, const randomb_edge_plan *, int64_t *);
+RANDOMB_API int randomb_log_uniform(randomb_fill_fn, void *, int64_t, int64_t, int64_t *);
 RANDOMB_API int randomb_binomial(randomb_fill_fn, void *, uint32_t, randomb_fixed, int64_t *);
 RANDOMB_API int randomb_student_t(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed, randomb_fixed *);
 RANDOMB_API int randomb_cauchy(randomb_fill_fn, void *, randomb_fixed, randomb_fixed, randomb_fixed *);

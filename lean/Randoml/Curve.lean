@@ -2,6 +2,7 @@ import Randoml.Distribution
 import Randoml.Geometric
 import Randoml.Binomial
 import Randoml.StudentT
+import Randoml.FuzzRanges
 
 namespace Randoml.Curve
 
@@ -24,6 +25,8 @@ inductive Kind
   | binomial
   | cauchy
   | studentT
+  | edgeBiased
+  | logUniform
 deriving BEq, Repr
 
 structure Samples where
@@ -42,6 +45,34 @@ def height (relative : Value) : UInt16 :=
     UInt16.ofNat 65535
   else
     UInt16.ofNat (toIntTrunc (mul relative (fromInt heightMaximum))).toNat
+
+private def fuzz (isEdge : Bool) (first second : Value) (capacity : Nat) : Option Samples := do
+  let lo := toIntTrunc first
+  let hi := toIntTrunc second
+  if compare first (fromInt lo) != 0 ∨ compare second (fromInt hi) != 0 ∨
+    !FuzzRanges.validBounds lo hi ∨ (!isEdge ∧ lo < 1) then none else pure ()
+  let count := min capacity (hi - lo + 1).toNat
+  if count == 1 then return { heights := #[65535], xMin := first, xMax := second }
+  let denominator := Int.ofNat (count - 1)
+  let span := hi - lo
+  let offset := fun (i : Nat) => Int.ofNat i * (span / denominator) +
+    (Int.ofNat i * (span % denominator) + denominator / 2) / denominator
+  let heights ← if isEdge then do
+    let points ← FuzzRanges.anchors lo hi
+    let anchorCount := Int.ofNat points.size
+    let baseline := height (div (fromInt anchorCount) (fromInt (span + 1 + anchorCount)))
+    let mut heights := Array.replicate count baseline
+    let mut index := 0
+    for point in points do
+      for _ in [index:count - 1] do
+        let left := offset index
+        if 2 * (point - lo - left) ≤ offset (index + 1) - left then break
+        index := index + 1
+      heights := heights.set! index 65535
+    pure heights
+  else pure <| (List.range count).toArray.map fun index =>
+    height (div first (fromInt (lo + offset index)))
+  return { heights, xMin := first, xMax := second }
 
 private def relative (score maximum : Value) : Option Value := do
   let difference := sub score maximum
@@ -335,5 +366,7 @@ def sample (kind : Kind) (first second : Value) (count : Nat) : Option Samples :
   | .binomial => binomial first second count
   | .cauchy => studentT (fromInt 1) second first count
   | .studentT => studentT first second Value.zero count
+  | .edgeBiased => fuzz true first second count
+  | .logUniform => fuzz false first second count
 
 end Randoml.Curve

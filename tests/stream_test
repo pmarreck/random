@@ -134,6 +134,7 @@ for cli in "${clis[@]}"; do
 		'--gamma 0.5 --rate 2.5' \
 		'--weibull=1.5 --scale=2.5' \
 		'--pareto=1.125 --scale=2.5' '--zipf=0.875 --ranks=1048576' \
+		'--edge-biased -37..119' '--log-uniform 3..1024' \
 		'--binomial=625 --probability=0.27' '--cauchy --location=-2 --scale=3' '--student-t=7.5 --scale=.5' \
 		'--geometric --probability 1e-20' '--geometric --probability 2^-100'; do
 		read -r -a flags <<<"$spec"

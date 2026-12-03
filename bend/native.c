@@ -648,6 +648,37 @@ int randomb_zipf(randomb_fill_fn fill, void *source, const randomb_zipf_plan *pl
 	if (!status) { rb_require(reply.kind == CID_INTEGEROUT); memcpy(out, &reply.integer, sizeof *out); }
 	rb_unlock(); return status;
 }
+
+int randomb_edge_prepare(int64_t lo, int64_t hi, randomb_edge_plan *out) {
+	if (!out) return RANDOMB_INVALID_ARGUMENT;
+	int status = rb_begin(); if (status) return status;
+	randomb_edge_plan plan = {.lo = lo, .hi = hi};
+	Term fields[] = {(uint64_t)lo >> 32, (uint32_t)lo, (uint64_t)hi >> 32, (uint32_t)hi};
+	rb_reply reply = {.integers = plan.anchors, .capacity = 320};
+	status = rb_plain(CID_EDGEPREPARE, fields, 4, &reply);
+	if (!status) { rb_require(reply.kind == CID_INDICESOUT); plan.count = reply.written; *out = plan; }
+	rb_unlock(); return status;
+}
+
+static int rb_fuzz(randomb_fill_fn fill, void *source, int64_t lo, int64_t hi, const randomb_edge_plan *plan, int64_t *out) {
+	if (!fill || !out || (plan && (!plan->count || plan->count > 320))) return RANDOMB_INVALID_ARGUMENT;
+	int status = rb_begin(); if (status) return status;
+	Term fields[] = {(uint64_t)lo >> 32, (uint32_t)lo, (uint64_t)hi >> 32, (uint32_t)hi,
+		plan ? rb_weights(plan->anchors, plan->count) : 0};
+	rb_reply reply = {0};
+	status = rb_call(rb_node(plan ? CID_EDGEDRAW : CID_LOGUNIFORMDRAW, fields, plan ? 5 : 4), fill, source, &reply);
+	if (!status) { rb_require(reply.kind == CID_INTEGEROUT); memcpy(out, &reply.integer, sizeof *out); }
+	rb_unlock(); return status;
+}
+
+int randomb_edge_biased(randomb_fill_fn fill, void *source, const randomb_edge_plan *plan, int64_t *out) {
+	if (!plan) return RANDOMB_INVALID_ARGUMENT;
+	return rb_fuzz(fill, source, plan->lo, plan->hi, plan, out);
+}
+
+int randomb_log_uniform(randomb_fill_fn fill, void *source, int64_t lo, int64_t hi, int64_t *out) {
+	return rb_fuzz(fill, source, lo, hi, NULL, out);
+}
 static int rb_weighted(u32 operation, randomb_fill_fn fill, void *source, const int64_t *weights,
 	size_t count, int64_t *out, uint8_t *reason) {
 	if (!weights || !out || count > SIZE_MAX / sizeof *weights) return RANDOMB_INVALID_ARGUMENT;

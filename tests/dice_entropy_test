@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# One acceptance contract for every frontend exposing the dice seed source.
+# All supplied transcript and entropy fixtures use pipes, never files on disk.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$root/tests/product_paths.sh"
+export LUA_PATH="$root/lib/?.lua;;"
+luajit "$root/tests/dice_entropy.lua"
+lua_cli="${DICE_TEST_LUA_CLI:-$root/luajit/random}"
+zig_cli="${DICE_TEST_ZIG_CLI:-$RANDOM_TEST_ZIG_OUT/bin/randomz}"
+rust_cli="${DICE_TEST_RUST_CLI:-}"
+if [ -z "${DICE_TEST_ZIG_CLI:-}" ]; then
+	(cd "$root" && zig build --prefix "$RANDOM_TEST_ZIG_OUT" -Doptimize=ReleaseFast)
+fi
+if [ -z "$rust_cli" ]; then
+	(cd "$root" && cargo build --offline --locked --release -p randomr-cli)
+	rust_target="$(cd "$root" && cargo metadata --offline --format-version 1 --no-deps | jq -er .target_directory)"
+	rust_cli="$rust_target/release/randomr"
+fi
+unset DRANDOM_SEED DRANDOMZ_SEED DRANDOMR_SEED
+const_seed=0x40a80148cee98fc31bf977a3ca62b01a83d619b214ea434a6ff5ca069521b42e
+sorted_seed=0xf2674b389117d61aeb0a680a82c684ac4459e8a7cd0c0961d59530be57daff36
+only_seed=0xbf3307ab19b210f60eaa19fc27b0f17ce7909f0a48368b1bc8e47f6c9759dd57
+rolls() { printf '5 1 20 20 3\n'; }
+only_rolls() { awk 'BEGIN { for (i=0; i<256; ++i) print 1 }'; }
+one() { printf '5 1 20 20 3'; }
+no_os() { head -c 31 /dev/zero; }
+expect_error() {
+	local label="$1" result
+	shift
+	if result="$("$@" 2>&1)"; then
+		printf 'Dice failure not detected: %s\n' "$label" >&2; return 1
+	fi
+	jq -e 'type == "object" and has("error") and (has("seed")|not)' <<<"$result" >/dev/null || {
+		printf 'Dice failure leaked data or hid its error: %s\n' "$label" >&2; return 1
+	}
+}
+
+for cli in "$lua_cli" "$zig_cli" "$rust_cli"; do
+	[ -x "$cli" ]
+	flags=(--binaryoutput --hex --count 8 --state-stdout)
+	ordered="$("$cli" --dice 5d20 --dice-source <(rolls) --random-source /dev/zero "${flags[@]}")"
+	meta="${ordered##*$'\n'}"
+	[ "${ordered%%$'\n'*}" = e50b0a6bca4c2672 ]
+	jq -e --arg seed "$const_seed" '.seed == $seed and .next_pos == "8" and (.notices[0] | contains("21 bits"))' <<<"$meta" >/dev/null
+	replayed="$("$cli" --seed "$const_seed" --binaryoutput --hex --count 8 2>/dev/null)"
+	[ "$replayed" = "${ordered%%$'\n'*}" ]
+	forward="$("$cli" --dice=5d20 --dice-unordered --dice-source=/dev/fd/9 --random-source /dev/zero "${flags[@]}" 9< <(rolls))"
+	backward="$("$cli" --dice=5d20 --dice-unordered --dice-source <(printf '3 20 20 1 5\n') --random-source /dev/zero "${flags[@]}")"
+	[ "$backward" = "$forward" ]
+	jq -e --arg seed "$sorted_seed" '.seed == $seed and (.notices[0] | contains("14 bits"))' <<<"${forward##*$'\n'}" >/dev/null
+	result="$("$cli" --dice-only=256d2 --dice-source <(only_rolls) "${flags[@]}")"
+	[ "${result%%$'\n'*}" = 0c3eded01a7f0aad ]
+	jq -e --arg seed "$only_seed" '.seed == $seed and (.warnings | index("Dice-only seed: no OS entropy used") != null)' <<<"${result##*$'\n'}" >/dev/null
+	selected="$(printf 'red,blue,green\n' | "$cli" --dice 5d20 --dice-source <(rolls) --random-source /dev/zero --choose --delimiter , 2>/dev/null)"
+	expected="$(printf 'red,blue,green\n' | "$cli" --seed "$const_seed" --choose --delimiter , 2>/dev/null)"
+	[ "$selected" = "$expected" ]
+	if [ "$(uname -s)" = Linux ]; then
+		# A real controlling terminal, with ordinary stdin wired to an
+		# independent choice input. The child never gets faces in its argv.
+		pty="$(printf '5 1 20 20 3\n\n' | SHELL="$(command -v bash)" RANDOM_DICE_PTY_CLI="$cli" timeout 10s script \
+			--quiet --return --echo never --command \
+			'exec "$RANDOM_DICE_PTY_CLI" --dice 5d20 --random-source /dev/zero --choose --delimiter , <&9' \
+			/dev/null 9< <(printf 'red,blue,green\n'))"
+		[[ "$pty" == *'Before rolling, fix a sequential or color/position order'* && "$pty" != *'5 1 20 20 3'* ]]
+		printf '%s\n' "$pty" | tr -d '\r' | grep -Fxq -- "$expected"
+		printf '%s\n' "$pty" | tr -d '\r' | tail -n 1 | jq -e --arg seed "$const_seed" '.seed == $seed' >/dev/null
+	fi
+	expect_error short-os "$cli" --dice=5d20 --dice-source <(one) --random-source <(no_os) "${flags[@]}"
+	expect_error insufficient "$cli" --dice-only=255d2 --dice-source <(only_rolls) "${flags[@]}"
+	expect_error sorted-insufficient "$cli" --dice-only=256d2 --dice-unordered --dice-source <(only_rolls) "${flags[@]}"
+	expect_error untrusted-source "$cli" --dice-only=256d2 --dice-source <(only_rolls) --random-source /dev/zero "${flags[@]}"
+	expect_error missing-roll "$cli" --dice=5d20 --dice-source <(printf '5 1 20 20') "${flags[@]}"
+	expect_error extra-roll "$cli" --dice=5d20 --dice-source <(printf '5 1 20 20 3 5') "${flags[@]}"
+	expect_error invalid-face "$cli" --dice=5d20 --dice-source <(printf '5 1 20 20 21') "${flags[@]}"
+	expect_error null-byte "$cli" --dice=5d20 --dice-source <(printf '5 1 20 20 3\0') "${flags[@]}"
+	expect_error seed-conflict "$cli" --dice=5d20 --seed 42 "${flags[@]}"
+	expect_error stdin-state-conflict "$cli" --dice=5d20 --resume "${flags[@]}" </dev/null
+	expect_error missing-mode "$cli" --dice-unordered "${flags[@]}"
+	printf 'Dice CLI passed for %s\n' "${cli##*/}"
+done

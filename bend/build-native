@@ -34,7 +34,7 @@ if [ "$mode" != --cli-only ]; then
 	sha256sum bend/Core.bend bend/Fixed.bend bend/Draw.bend bend/ZigguratTables.bend \
 		bend/Ziggurat.bend bend/Sampler.bend bend/Count.bend bend/Geometric.bend \
 		bend/Decimal.bend bend/Chart.bend bend/Batch.bend bend/Selection.bend bend/PowerLaws.bend \
-		bend/Binomial.bend bend/StudentT.bend \
+		bend/Binomial.bend bend/StudentT.bend bend/FuzzRanges.bend \
 		bend/NativeAPI.bend bend/native.c bend/native_touch.c bend/native_touch.js \
 		include/randomb.h >"$work/native-source.sha256"
 	# Install only after both native artifacts have linked successfully.

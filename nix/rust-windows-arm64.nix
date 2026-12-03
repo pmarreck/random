@@ -29,6 +29,10 @@ pkgs.stdenv.mkDerivation {
 		test "$(rustc --version | cut -d' ' -f2)" = "${rustVersion}"
 		test -d "$(rustc --print target-libdir --target "${target}")"
 		cargo build --frozen --release -p randomr-cli --target ${target}
+		# The native workspace test also compiles these platform-sensitive
+		# adapters. Cross-link them here to catch missing OS imports offline.
+		cargo build --frozen --release -p randomr --target ${target} \
+		  --example bend2_bench --example ziggurat_batch_bench
 		runHook postBuild
 	'';
 	installPhase = ''

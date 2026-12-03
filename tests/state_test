@@ -246,6 +246,11 @@ resume_case "Binomial (sampled bytes)" hex 4 11 --binomial=19 --probability=0.3 
 resume_case "Cauchy (location/scale)" text 4 11 --cauchy --location=-2 --scale=3
 resume_case "Student-t (nonintegral degrees)" text 4 11 --student-t=7.5 --scale=0.5
 resume_case "Student-t (sampled bytes)" hex 4 11 --student-t=2.5 --scale=1.25 --binaryoutput --hex
+resume_case "Edge-biased signed integers" text 4 11 --edge-biased -255..256
+resume_case "Edge-biased sampled bytes" hex 4 11 --edge-biased 11..101 --binaryoutput --hex
+resume_case "Log-uniform padded dyadic blocks" text 4 11 --log-uniform 3..4099
+resume_case "Log-uniform narrow seam" text 4 11 --log-uniform 1023..1025
+resume_case "Log-uniform sampled bytes" hex 4 11 --log-uniform 3..201 --binaryoutput --hex
 resume_case "direct binary" hex 67 173 --binaryoutput --hex
 resume_case "sampled binary" hex 17 41 --binaryoutput --hex 64..192
 resume_case "exponential binary" hex 4 11 --binaryoutput --hex --exponential --rate 2.5

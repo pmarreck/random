@@ -459,6 +459,47 @@ local function evaluate_zipf(values, shape, ranks, quiet)
   return failures == before
 end
 
+-- Compute reference masses directly, independently of dyadic proposals and
+-- the sorted anchor construction in the production samplers.
+local function evaluate_fuzz(values, lo, hi, edge, quiet)
+  local before, n = failures, #values
+  if n == 0 then return false end
+  local counts, weights, anchors, anchor_count = {}, {}, {}, 0
+  local support, total = true, 0
+  for _, value in ipairs(values) do
+    if value < lo or value > hi or value % 1 ~= 0 then support = false
+    else counts[value] = (counts[value] or 0) + 1 end
+  end
+  check(support, "fuzzing integer support", "value outside requested inclusive integer range", quiet)
+  if edge then
+    for k = lo, hi do
+      local is_anchor = k == lo or k == hi or k == 0
+      for e = 0, 16 do
+        if math.abs(math.abs(k) - 2 ^ e) <= 1 then is_anchor = true; break end
+      end
+      if is_anchor then anchors[k] = true; anchor_count = anchor_count + 1 end
+    end
+  end
+  for k = lo, hi do
+    local mass = edge and (0.5 / (hi - lo + 1) + (anchors[k] and 0.5 / anchor_count or 0)) or (1 / k)
+    weights[k], total = mass, total + mass
+  end
+  local cdf, observed, worst = 0, 0, 0
+  for k = lo, hi - 1 do
+    cdf, observed = cdf + weights[k] / total, observed + (counts[k] or 0)
+    if n * math.min(cdf, 1-cdf) >= 20 then
+      worst = math.max(worst, math.abs(observed-n*cdf) / math.sqrt(n*cdf*(1-cdf)))
+    end
+  end
+  local kind = edge and "Edge-biased" or "Log-uniform"
+  check(worst <= 6, kind .. " ideal CDF", string.format("max |z|=%.3f", worst), quiet)
+  if not quiet then
+    print(string.format("  %s(%d..%d)  n=%d  max CDF |z|=%.3f  %s",
+      kind, lo, hi, n, worst, failures == before and "PASS" or "FAIL"))
+  end
+  return failures == before
+end
+
 -- Relative ideal PMF evaluated outward from the mode, not from the beta
 -- splitter or its Bernoulli draws. Starting at the mode avoids tail underflow.
 local function evaluate_binomial(values, trials, p, quiet)
@@ -662,13 +703,17 @@ for index, p in ipairs({0.25,0.5}) do
     "--seed %d --geometric --probability %s --count %d", 81007+index,p,sample_count)), p, false)
 end
 evaluate_tiny_geometric()
+evaluate_fuzz(read_numbers(string.format("--seed 81024 --edge-biased -37..119 --count %d", sample_count)), -37, 119, true, false)
+evaluate_fuzz(read_numbers(string.format("--seed 81025 --log-uniform 3..999 --count %d", sample_count)), 3, 999, false, false)
+evaluate_fuzz(read_numbers(string.format("--seed 81026 --log-uniform 1023..1025 --count %d", sample_count)), 1023, 1025, false, false)
 
 -- Mechanically falsifiable controls: each synthetic defect is chosen so its
 -- mean can look plausible while its missing entropy/variance must be caught.
 local controls_before = failures
 local control_checks_before = checks
-local control_failures = 0
+local control_failures, control_count = 0, 0
 local function expect_rejected(ok)
+  control_count = control_count + 1
   if ok then control_failures = control_failures + 1 end
 end
 local zero_state = raw_accumulator()
@@ -711,12 +756,14 @@ before = failures; expect_rejected(evaluate_zipf(constant_zipf, 1, 59, true)); f
 before = failures; expect_rejected(evaluate_binomial(constant_binomial, 12, 0.75, true)); failures = before
 before = failures; expect_rejected(evaluate_student(constant_student, 1, 0, 1, true)); failures = before
 before = failures; expect_rejected(evaluate_student(constant_student, 7.5, 0, 1, true)); failures = before
-checks = control_checks_before + 15
+before = failures; expect_rejected(evaluate_fuzz(constant_uniform, -37, 119, true, true)); failures = before
+before = failures; expect_rejected(evaluate_fuzz(constant_zipf, 3, 999, false, true)); failures = before
+checks = control_checks_before + control_count
 failures = controls_before
 check(control_failures == 0, "known-bad sensitivity controls",
-  string.format("%d/15 bad generators escaped", control_failures))
-print(string.format("  %-18s all-zero raw + fourteen constant-shaped distributions rejected  %s",
-  "sensitivity", control_failures == 0 and "PASS" or "FAIL"))
+  string.format("%d/%d bad generators escaped", control_failures, control_count))
+print(string.format("  %-18s all-zero raw + %d constant-shaped distributions rejected  %s",
+  "sensitivity", control_count - 1, control_failures == 0 and "PASS" or "FAIL"))
 
 if failures > 0 then
   io.stderr:write(string.format("stats FAILED: %d of %d checks failed\n", failures, checks))

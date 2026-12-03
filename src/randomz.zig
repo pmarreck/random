@@ -10,6 +10,10 @@ const ziggurat = @import("ziggurat.zig");
 pub const geometric = @import("geometric.zig");
 pub const power_laws = @import("power_laws.zig");
 pub const binomial = @import("binomial.zig");
+pub const consumer_selection = @import("consumer_selection.zig");
+pub const dice_entropy = @import("dice_entropy.zig");
+pub const fuzz_ranges = @import("fuzz_ranges.zig");
+const event_rng = @import("event_rng.zig");
 
 const Blake3 = std.crypto.hash.Blake3;
 const kdf_context = "random drbg 2026-08-04 v1";
@@ -19,6 +23,14 @@ const curve_max_samples: usize = 4096;
 pub const Fixed = extern struct {
     m: i64,
     e: i32,
+
+    pub fn fromInt(value: i64) Fixed {
+        return fromInternal(fixed.fromInt(value));
+    }
+
+    pub fn parse(text: []const u8) ?Fixed {
+        return fromInternal(fixed.parse(text) orelse return null);
+    }
 
     fn fromInternal(value: fixed.Fixed) Fixed {
         return .{ .m = value.m, .e = value.e };
@@ -32,7 +44,39 @@ pub const Fixed = extern struct {
 pub const Drbg = extern struct {
     key: [32]u8,
     position: u64,
+
+    pub fn init(seed: *const [32]u8) Drbg {
+        var state: Drbg = .{ .key = undefined, .position = 0 };
+        var kdf = Blake3.initKdf(kdf_context, .{});
+        defer std.crypto.secureZero(u8, std.mem.asBytes(&kdf));
+        kdf.update(seed);
+        kdf.final(&state.key);
+        return state;
+    }
+
+    pub fn fill(self: *Drbg, out: []u8) RngError!void {
+        return drbgFill(self, out);
+    }
+
+    pub fn seek(self: *Drbg, position: u64) RngError!void {
+        if (position > max_exact_position) return error.PositionOverflow;
+        self.position = position;
+    }
+
+    pub fn source(self: *Drbg) Source {
+        return .{ .fill = drbgFillCallback, .context = self };
+    }
+
+    pub fn zeroize(self: *Drbg) void {
+        randomz_drbg_zeroize(self);
+    }
 };
+
+fn drbgFillCallback(context: ?*anyopaque, out: [*]u8, count: usize) callconv(.c) c_int {
+    const state: *Drbg = @ptrCast(@alignCast(context orelse return errorStatus(error.InvalidArgument)));
+    drbgFill(state, out[0..count]) catch |err| return errorStatus(err);
+    return 0;
+}
 
 /// Optional small-draw cache; the original 40-byte Drbg ABI is unchanged.
 /// Use buffered setters to invalidate prefetched bytes when seeking or rekeying.
@@ -56,6 +100,7 @@ pub const Status = enum(c_int) {
     position_overflow = 3,
     buffer_too_small = 4,
     numeric_error = 5,
+    sampling_exhausted = 6,
 };
 
 const Distribution = enum(c_int) {
@@ -72,14 +117,17 @@ const Distribution = enum(c_int) {
     binomial = 11,
     cauchy = 12,
     student_t = 13,
+    edge_biased = 14,
+    log_uniform = 15,
 };
 
-const RngError = error{
+pub const RngError = error{
     InvalidArgument,
     FillFailed,
     PositionOverflow,
     BufferTooSmall,
     NumericError,
+    SamplingExhausted,
 };
 
 fn errorStatus(err: RngError) c_int {
@@ -89,6 +137,7 @@ fn errorStatus(err: RngError) c_int {
         error.PositionOverflow => Status.position_overflow,
         error.BufferTooSmall => Status.buffer_too_small,
         error.NumericError => Status.numeric_error,
+        error.SamplingExhausted => Status.sampling_exhausted,
     });
 }
 
@@ -103,7 +152,7 @@ fn exponentIn(value: Fixed, minimum: i32, maximum: i32) bool {
         (value.e >= minimum and value.e <= maximum));
 }
 
-const Source = struct {
+pub const Source = struct {
     fill: FillFn,
     context: ?*anyopaque,
 
@@ -115,6 +164,7 @@ const Source = struct {
             3 => error.PositionOverflow,
             4 => error.BufferTooSmall,
             5 => error.NumericError,
+            6 => error.SamplingExhausted,
             else => error.FillFailed,
         };
     }
@@ -157,7 +207,7 @@ fn drbgFill(state: *Drbg, out: []u8) RngError!void {
     state.position += count;
 }
 
-fn range(source: Source, start: i64, end: i64) RngError!i64 {
+pub fn range(source: Source, start: i64, end: i64) RngError!i64 {
     if (start > end) return error.InvalidArgument;
     const span_i128 = @as(i128, end) - @as(i128, start) + 1;
     if (span_i128 <= 0 or span_i128 > max_exact_position) {
@@ -361,6 +411,155 @@ fn beta(
     const x = try gamma(source, alpha);
     const y = try gamma(source, beta_parameter);
     return fixed.div(x, fixed.add(x, y));
+}
+
+/// Record these IDs with parameters and the implementation revision for replay.
+pub const construction = struct {
+    pub const bounded_integer = "bounded-integer/fixed-reject-v1";
+    pub const distinct = "distinct/sparse-fisher-yates-v1";
+    pub const geometric_u64 = "geometric/block-candidate-u64-v1";
+    pub const weighted_index = "weighted-index/integer-prefix-v1";
+};
+
+pub const LocationScale = struct { mean: Fixed, stddev: Fixed };
+pub const ShapePair = struct { alpha: Fixed, beta: Fixed };
+pub const AnchoredRate = struct { anchor: i64, rate: Fixed };
+pub const BoundedShape = union(enum) {
+    normal: LocationScale,
+    exponential: AnchoredRate,
+    beta: ShapePair,
+    log_normal: LocationScale,
+};
+
+const BoundedRead = struct {
+    base: Source,
+    remaining: usize = 65536,
+
+    fn fill(context: ?*anyopaque, out: [*]u8, count: usize) callconv(.c) c_int {
+        const self: *BoundedRead = @ptrCast(@alignCast(context orelse unreachable));
+        if (count > self.remaining) return errorStatus(error.SamplingExhausted);
+        self.base.bytes(out[0..count]) catch |err| return errorStatus(err);
+        self.remaining -= count;
+        return 0;
+    }
+};
+
+/// Prepare a bounded fixed-point construction once per shape/range. Invalid
+/// arguments are rejected before any source is called. Ignore values outside
+/// the half-away-from-zero integer interval; do not saturate into an endpoint.
+pub const BoundedInteger = struct {
+    start: i64,
+    end: i64,
+    shape: BoundedShape,
+    lower: fixed.Fixed,
+    upper: fixed.Fixed,
+    first: fixed.Fixed,
+    width: fixed.Fixed,
+
+    fn positive(value: Fixed) bool {
+        return value.m > 0 and exponentIn(value, -20, 20);
+    }
+
+    pub fn init(start: i64, end: i64, shape: BoundedShape) RngError!BoundedInteger {
+        const limit: i64 = @intCast(max_exact_position);
+        if (start > end or start < -limit or end > limit) return error.InvalidArgument;
+        switch (shape) {
+            .normal => |p| if (!exponentIn(p.mean, -1_000_000, 53) or !positive(p.stddev))
+                return error.InvalidArgument,
+            .log_normal => |p| if (!exponentIn(p.mean, -20, 20) or !positive(p.stddev) or end < 0)
+                return error.InvalidArgument,
+            .exponential => |p| if (!positive(p.rate) or p.anchor < -limit or p.anchor > end)
+                return error.InvalidArgument,
+            .beta => |p| if (!positive(p.alpha) or !positive(p.beta)) return error.InvalidArgument,
+        }
+        const first = fixed.fromInt(start);
+        const half = constants().half;
+        return .{
+            .start = start,
+            .end = end,
+            .shape = shape,
+            .lower = fixed.sub(first, half),
+            .upper = fixed.add(fixed.fromInt(end), half),
+            .first = first,
+            .width = fixed.fromInt(end - start),
+        };
+    }
+
+    pub fn sample(self: BoundedInteger, original: Source) RngError!i64 {
+        if (self.start == self.end) return self.start;
+        var budget: BoundedRead = .{ .base = original };
+        const source: Source = .{ .fill = BoundedRead.fill, .context = &budget };
+        for (0..1024) |_| {
+            const candidate = switch (self.shape) {
+                .normal => |p| try normalFloat(source, p.mean.internal(), p.stddev.internal()),
+                .log_normal => |p| fixed.exp(try normalFloat(source, p.mean.internal(), p.stddev.internal())),
+                .exponential => |p| fixed.add(fixed.fromInt(p.anchor), try exponential(source, p.rate.internal())),
+                .beta => |p| fixed.add(self.first, fixed.mul(self.width, try beta(source, p.alpha.internal(), p.beta.internal()))),
+            };
+            const low = fixed.cmp(candidate, self.lower);
+            const high = fixed.cmp(candidate, self.upper);
+            if ((low > 0 or (low == 0 and self.start > 0)) and
+                (high < 0 or (high == 0 and self.end < 0)))
+                return normalIntCandidate(candidate) orelse error.NumericError;
+        }
+        return error.SamplingExhausted;
+    }
+};
+
+pub fn distinct(source: Source, allocator: std.mem.Allocator, population: u64, results: []u64) !void {
+    try consumer_selection.distinct(allocator, population, results, range, source);
+}
+
+pub fn weightedIndex(source: Source, weights: []const i64) RngError!usize {
+    var reason: ?consumer_selection.WeightError = null;
+    return consumer_selection.weightedIndex(weights, range, source, &reason);
+}
+
+pub export fn randomz_weight_add(total: i64, weight: i64, out: ?*i64) callconv(.c) c_int {
+    const result = out orelse return errorStatus(error.InvalidArgument);
+    result.* = consumer_selection.weightAdd(total, weight) catch |err| return errorStatus(err);
+    return 0;
+}
+
+pub export fn randomz_weighted_total(weights: ?[*]const i64, count: usize, out: ?*i64, reason: ?*u8) callconv(.c) c_int {
+    const input = weights orelse return errorStatus(error.InvalidArgument);
+    const result = out orelse return errorStatus(error.InvalidArgument);
+    if (count > std.math.maxInt(usize) / @sizeOf(i64)) return errorStatus(error.InvalidArgument);
+    var why: ?consumer_selection.WeightError = null;
+    result.* = consumer_selection.weightTotal(input[0..count], &why) catch |err| {
+        if (reason) |dst| dst.* = @intFromEnum(why.?);
+        return errorStatus(err);
+    };
+    return 0;
+}
+
+pub export fn randomz_weighted_index(fill: ?FillFn, context: ?*anyopaque, weights: ?[*]const i64, count: usize, out: ?*i64, reason: ?*u8) callconv(.c) c_int {
+    const input = weights orelse return errorStatus(error.InvalidArgument);
+    const result = out orelse return errorStatus(error.InvalidArgument);
+    if (count > std.math.maxInt(usize) / @sizeOf(i64)) return errorStatus(error.InvalidArgument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    var why: ?consumer_selection.WeightError = null;
+    result.* = @intCast(consumer_selection.weightedIndex(input[0..count], range, source, &why) catch |err| {
+        if (why) |rule| if (reason) |dst| {
+            dst.* = @intFromEnum(rule);
+        };
+        return errorStatus(err);
+    });
+    return 0;
+}
+
+/// Sample with the same calls as the arbitrary-width API, then narrow. Caller
+/// storage exhaustion and an actual >u64 result are distinct errors.
+pub fn geometricU64(source: Source, prepared: geometric.Prepared, scratch: []u8) (RngError || error{ResultOverflow})!u64 {
+    const len = try geometric.sample(prepared, source, scratch);
+    if (len > 8) return error.ResultOverflow;
+    var output: u64 = 0;
+    var index = len;
+    while (index != 0) {
+        index -= 1;
+        output = (output << 8) | scratch[index];
+    }
+    return output;
 }
 
 fn studentT(source: Source, degrees: fixed.Fixed, scale: fixed.Fixed, location: fixed.Fixed) RngError!fixed.Fixed {
@@ -732,12 +931,50 @@ pub export fn randomz_drbg_init(
 ) callconv(.c) c_int {
     const target = state orelse return @intFromEnum(Status.invalid_argument);
     const seed = seed_material orelse return @intFromEnum(Status.invalid_argument);
-    var kdf = Blake3.initKdf(kdf_context, .{});
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&kdf));
-    kdf.update(seed[0..32]);
-    kdf.final(&target.key);
+    target.* = Drbg.init(seed[0..32]);
+    return @intFromEnum(Status.ok);
+}
+
+/// Experimental library-only event opening; no change to sequential seeding.
+pub export fn randomz_experimental_event_drbg_init(
+    state: ?*Drbg,
+    seed_material: ?[*]const u8,
+    namespace: ?[*]const u8,
+    namespace_len: usize,
+    event_id: ?[*]const u8,
+) callconv(.c) c_int {
+    const target = state orelse return errorStatus(error.InvalidArgument);
+    const seed = seed_material orelse return errorStatus(error.InvalidArgument);
+    const ns = namespace orelse return errorStatus(error.InvalidArgument);
+    const address = event_id orelse return errorStatus(error.InvalidArgument);
+    if (namespace_len == 0 or namespace_len > 255) return errorStatus(error.InvalidArgument);
+    event_rng.derive(seed[0..32], ns[0..namespace_len], address[0..16], &target.key) catch |err|
+        return errorStatus(err);
     target.position = 0;
     return @intFromEnum(Status.ok);
+}
+
+pub export fn randomz_dice_min_bits(rolls: usize, sides: u32, sorted: bool, out: ?*u32) callconv(.c) c_int {
+    const bits = out orelse return errorStatus(error.InvalidArgument);
+    bits.* = dice_entropy.minBits(rolls, sides, sorted) catch |err| return errorStatus(err);
+    return 0;
+}
+
+pub export fn randomz_dice_parse_transcript(text: ?[*]const u8, length: usize, sides: u32, rolls: ?[*]u32, count: usize) callconv(.c) c_int {
+    const bytes = text orelse return errorStatus(error.InvalidArgument);
+    const output = rolls orelse return errorStatus(error.InvalidArgument);
+    if (count > dice_entropy.max_rolls or length > count * 11 + 4096) return errorStatus(error.InvalidArgument);
+    dice_entropy.parseTranscript(bytes[0..length], sides, output[0..count]) catch |err| return errorStatus(err);
+    return 0;
+}
+
+pub export fn randomz_dice_seed(mode: u8, sides: u32, rolls: ?[*]const u32, count: usize, os: ?*const [32]u8, seed: ?*[32]u8, min_bits: ?*u32) callconv(.c) c_int {
+    const input = rolls orelse return errorStatus(error.InvalidArgument);
+    const output = seed orelse return errorStatus(error.InvalidArgument);
+    const bits = min_bits orelse return errorStatus(error.InvalidArgument);
+    if (mode < 1 or mode > 4 or count > dice_entropy.max_rolls) return errorStatus(error.InvalidArgument);
+    bits.* = dice_entropy.derive(@enumFromInt(mode), sides, input[0..count], os, output) catch |err| return errorStatus(err);
+    return 0;
 }
 
 /// Geometric's arbitrary-width unsigned BLIP uses only caller-provided storage.
@@ -1230,6 +1467,30 @@ pub export fn randomz_cauchy(fill: ?FillFn, context: ?*anyopaque, location: Fixe
     return randomz_student_t(fill, context, Fixed.fromInternal(fixed.fromInt(1)), scale, location, out);
 }
 
+pub export fn randomz_edge_prepare(lo: i64, hi: i64, out: ?*fuzz_ranges.Edge) callconv(.c) c_int {
+    const plan = out orelse return errorStatus(error.InvalidArgument);
+    plan.* = fuzz_ranges.Edge.init(lo, hi) catch |err| return errorStatus(err);
+    return 0;
+}
+
+pub export fn randomz_edge_biased(fill: ?FillFn, context: ?*anyopaque, plan: ?*const fuzz_ranges.Edge, out: ?*i64) callconv(.c) c_int {
+    const prepared = plan orelse return errorStatus(error.InvalidArgument);
+    const result = out orelse return errorStatus(error.InvalidArgument);
+    if (prepared.count == 0 or prepared.count > fuzz_ranges.anchor_capacity or !fuzz_ranges.validBounds(prepared.lo, prepared.hi))
+        return errorStatus(error.InvalidArgument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    result.* = prepared.sample(source, range) catch |err| return errorStatus(err);
+    return 0;
+}
+
+pub export fn randomz_log_uniform(fill: ?FillFn, context: ?*anyopaque, lo: i64, hi: i64, out: ?*i64) callconv(.c) c_int {
+    const result = out orelse return errorStatus(error.InvalidArgument);
+    const source = sourceFrom(fill, context) catch |err| return errorStatus(err);
+    const plan = fuzz_ranges.LogUniform.init(lo, hi) catch |err| return errorStatus(err);
+    result.* = plan.sample(source, range) catch |err| return errorStatus(err);
+    return 0;
+}
+
 pub export fn randomz_distribution_curve(
     distribution_value: c_int,
     first: Fixed,
@@ -1254,6 +1515,8 @@ pub export fn randomz_distribution_curve(
         11 => .binomial,
         12 => .cauchy,
         13 => .student_t,
+        14 => .edge_biased,
+        15 => .log_uniform,
         else => return @intFromEnum(Status.invalid_argument),
     };
     if (!validFixed(first) or !validFixed(second) or
@@ -1348,6 +1611,18 @@ pub export fn randomz_distribution_curve(
             const location = if (distribution == .cauchy) first else Fixed.fromInternal(fixed.Fixed.zero);
             checkStudentParams(degrees, second, location) catch |err| return errorStatus(err);
             studentTCurve(degrees.internal(), second.internal(), location.internal(), samples, minimum, maximum);
+        },
+        .edge_biased, .log_uniform => {
+            const lo = fixed.toIntTrunc(first.internal());
+            const hi = fixed.toIntTrunc(second.internal());
+            if (fixed.cmp(first.internal(), fixed.fromInt(lo)) != 0 or
+                fixed.cmp(second.internal(), fixed.fromInt(hi)) != 0) return errorStatus(error.InvalidArgument);
+            output_count.* = if (distribution == .edge_biased)
+                fuzz_ranges.edgeCurve(fuzz_ranges.Edge.init(lo, hi) catch |err| return errorStatus(err), samples)
+            else
+                fuzz_ranges.logCurve(fuzz_ranges.LogUniform.init(lo, hi) catch |err| return errorStatus(err), samples);
+            minimum.* = first;
+            maximum.* = second;
         },
     }
     return @intFromEnum(Status.ok);

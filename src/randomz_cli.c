@@ -49,9 +49,19 @@
 #define RANDOM_CLI_SEED_ENV "DRANDOMZ_SEED"
 #define RANDOM_CLI_SEED_HELP "  DRANDOMZ_SEED     "
 #define RANDOM_CLI_KIND "zig"
+#define RANDOM_CLI_DICE 1
+#include "dice_cli.h"
+#endif
+#ifndef RANDOM_CLI_DICE
+#define RANDOM_CLI_DICE 0
 #endif
 #ifndef RANDOM_CLI_CORE_SELECTION
 #define RANDOM_CLI_CORE_SELECTION 0
+#endif
+#ifndef random_cli_weight_add
+#define random_cli_weight_add randomz_weight_add
+#define random_cli_weighted_total randomz_weighted_total
+#define random_cli_weighted_index randomz_weighted_index
 #endif
 
 /* Distinct from failure: do not emit success metadata after consumer closure. */
@@ -71,8 +81,20 @@ typedef enum distribution {
 	DIST_ZIPF,
 	DIST_BINOMIAL,
 	DIST_CAUCHY,
-	DIST_STUDENT_T
+	DIST_STUDENT_T,
+	DIST_EDGE_BIASED,
+	DIST_LOG_UNIFORM
 } distribution;
+
+static bool fuzz_distribution(distribution dist)
+{
+	return dist == DIST_EDGE_BIASED || dist == DIST_LOG_UNIFORM;
+}
+
+static bool range_distribution(distribution dist)
+{
+	return dist == DIST_UNIFORM || dist == DIST_NORMAL || fuzz_distribution(dist);
+}
 
 typedef enum chart_renderer {
 	CHART_UTF8,
@@ -110,6 +132,11 @@ typedef struct options {
 	size_t precision;
 	const char *delimiter;
 	const char *random_source;
+#if RANDOM_CLI_DICE
+	uint32_t dice_rolls, dice_sides, dice_bits;
+	bool dice_only, dice_unordered;
+	const char *dice_source;
+#endif
 	bool count_set;
 	bool stream;
 	bool unbounded;
@@ -140,6 +167,7 @@ typedef struct options {
 	bool trials_set;
 	bool location_set;
 	uint32_t ranks;
+	randomz_edge_plan edge_plan;
 	uint32_t trials;
 	randomz_zipf_plan zipf_plan;
 	randomz_fixed mean;
@@ -511,6 +539,8 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("True-random mode uses fresh OS CSPRNG entropy; deterministic mode uses");
 	puts("a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.");
 	puts("A positional dN rolls an N-sided die by selecting uniformly from 1..N.");
+	puts("Physical dice seeding (random, randomz, randomr): --dice MdN mixes OS bytes;");
+	puts("--dice-only MdN requires 256 nominal bits. See README for transcript options.");
 	puts("");
 	puts("Distribution charts:");
 	puts("  Add --help to a distribution for its default chart.");
@@ -534,6 +564,8 @@ static void print_help(distribution dist, chart_renderer renderer)
 	puts("      --weibull[=K]   Weibull distribution; default shape 2, scale 1");
 	puts("      --pareto[=K]    Pareto distribution; default shape 2, scale 1");
 	puts("      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000");
+	puts("      --edge-biased   Integers biased toward bounds, zero and power-of-two edges");
+	puts("      --log-uniform   Positive integers weighted by reciprocal size");
 	puts("      --binomial[=N]  Binomial successes; default trials 10, probability 0.5");
 	puts("      --cauchy        Cauchy distribution; default location 0, scale 1");
 	puts("      --student-t[=D] Student-t distribution; default degrees 5, scale 1");
@@ -638,6 +670,10 @@ static distribution help_distribution_from_args(int argc, char **argv)
 			candidate = DIST_CAUCHY;
 		} else if (strcmp(argv[i], "--student-t") == 0 || strncmp(argv[i], "--student-t=", 12) == 0) {
 			candidate = DIST_STUDENT_T;
+		} else if (strcmp(argv[i], "--edge-biased") == 0) {
+			candidate = DIST_EDGE_BIASED;
+		} else if (strcmp(argv[i], "--log-uniform") == 0) {
+			candidate = DIST_LOG_UNIFORM;
 		}
 		if (candidate == DIST_UNIFORM) continue;
 		if (selected != DIST_UNIFORM && selected != candidate) return DIST_UNIFORM;
@@ -968,6 +1004,8 @@ static int apply_state(options *opts, const char *range_literal)
 			else if (strcmp(dist, "binomial") == 0) opts->dist = DIST_BINOMIAL;
 			else if (strcmp(dist, "cauchy") == 0) opts->dist = DIST_CAUCHY;
 			else if (strcmp(dist, "student-t") == 0) opts->dist = DIST_STUDENT_T;
+			else if (strcmp(dist, "edge-biased") == 0) opts->dist = DIST_EDGE_BIASED;
+			else if (strcmp(dist, "log-uniform") == 0) opts->dist = DIST_LOG_UNIFORM;
 			else { print_error("state distribution is unsupported"); return 1; }
 			opts->dist_count = opts->dist == DIST_UNIFORM ? 0 : 1;
 		}
@@ -1109,6 +1147,8 @@ static int apply_state(options *opts, const char *range_literal)
 			inherit_fixed_state(args, "beta", &opts->beta_set, &opts->beta,
 				&opts->beta_text, error, sizeof(error));
 		break;
+	case DIST_EDGE_BIASED:
+	case DIST_LOG_UNIFORM:
 	case DIST_UNIFORM:
 	case DIST_GEOMETRIC:
 		break;
@@ -1232,6 +1272,30 @@ static int parse_arguments(int argc, char **argv, options *opts)
 			select_distribution(opts, DIST_GEOMETRIC);
 		} else if (strcmp(arg, "--log-normal") == 0) {
 			select_distribution(opts, DIST_LOG_NORMAL);
+#if RANDOM_CLI_DICE
+		} else if (strcmp(arg, "--dice") == 0 || attached_option_value(arg, "--dice") ||
+			strcmp(arg, "--dice-only") == 0 || attached_option_value(arg, "--dice-only")) {
+			if (opts->dice_rolls) { print_error("specify one dice mode"); return 1; }
+			opts->dice_only = strncmp(arg, "--dice-only", 11) == 0;
+			value = attached_option_value(arg, opts->dice_only ? "--dice-only" : "--dice");
+			if (!value && i + 1 < argc) value = argv[++i];
+			if (!dice_shape(value, &opts->dice_rolls, &opts->dice_sides)) {
+				print_error("dice shape must be MdN (1..4096 rolls, 2..4294967295 sides)"); return 1;
+			}
+			opts->deterministic = opts->generation_option_seen = true;
+		} else if (strcmp(arg, "--dice-unordered") == 0) {
+			opts->dice_unordered = opts->generation_option_seen = true;
+		} else if (strcmp(arg, "--dice-source") == 0 || attached_option_value(arg, "--dice-source")) {
+			value = attached_option_value(arg, "--dice-source");
+			if (!value && i + 1 < argc) value = argv[++i];
+			if (!value || !*value || strcmp(value, "-") == 0 || opts->dice_source) {
+				print_error("--dice-source requires one explicit file path"); return 1;
+			}
+			opts->dice_source = value;
+			opts->generation_option_seen = true;
+#endif
+		} else if (strcmp(arg, "--edge-biased") == 0 || strcmp(arg, "--log-uniform") == 0) {
+			select_distribution(opts, strcmp(arg, "--edge-biased") == 0 ? DIST_EDGE_BIASED : DIST_LOG_UNIFORM);
 		} else if (strcmp(arg, "--cauchy") == 0) {
 			select_distribution(opts, DIST_CAUCHY);
 		} else if (strcmp(arg, "--beta") == 0 || attached_option_value(arg, "--beta") != NULL ||
@@ -1555,6 +1619,20 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		}
 	}
 
+#if RANDOM_CLI_DICE
+	if (!opts->dice_rolls && (opts->dice_source || opts->dice_unordered)) {
+		print_error("dice modifiers require --dice or --dice-only"); return 1;
+	}
+	if (opts->dice_rolls) {
+		const char *configured_seed = getenv(RANDOM_CLI_SEED_ENV);
+		if (opts->seed_set || opts->state_set || (configured_seed && *configured_seed)) {
+			print_error("dice modes cannot be combined with a seed or continuation"); return 1;
+		}
+		if (opts->dice_only && (opts->random_source || opts->no_wait)) {
+			print_error("--dice-only cannot use an OS entropy option"); return 1;
+		}
+	}
+#endif
 	if (opts->state_set && opts->seed_set) {
 		print_error("--state/--resume and --seed are mutually exclusive"); return 1;
 	}
@@ -1582,7 +1660,7 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		}
 	}
 
-	if (opts->view && positional_count > 0) {
+	if (opts->view && positional_count > 0 && !fuzz_distribution(opts->dist)) {
 		print_error("--view does not accept a range");
 		return 1;
 	}
@@ -1590,7 +1668,7 @@ static int parse_arguments(int argc, char **argv, options *opts)
 		print_error("expected at most one range (dN, M-N, M..N, or M...N)");
 		return 1;
 	}
-	if (positional_count > 0 && !(opts->dist == DIST_UNIFORM || opts->dist == DIST_NORMAL)) {
+	if (positional_count > 0 && !range_distribution(opts->dist)) {
 		print_error("ranges do not apply to the selected distribution");
 		return 1;
 	}
@@ -1620,6 +1698,13 @@ static int parse_arguments(int argc, char **argv, options *opts)
 	if (opts->dist_count > 1) {
 		print_error("only one distribution type can be specified");
 		return 1;
+	}
+	if (opts->dist == DIST_LOG_UNIFORM && opts->start_set && opts->start < 1) {
+		print_error("log-uniform sizes must be positive"); return 1;
+	}
+	if (opts->view && fuzz_distribution(opts->dist) && opts->start_set &&
+		(opts->start > opts->end || opts->end - opts->start >= MAX_EXACT_INTEGER)) {
+		print_error("fuzz chart range must be ordered and contain at most 2^53 values"); return 1;
 	}
 	if (opts->chart_renderer_flag && !opts->view) {
 		print_error("--kitty, --sixel, --utf8, and --utf8-graphics require --help or --view");
@@ -1887,6 +1972,49 @@ static int drbg_fill_callback(void *context, uint8_t *out, size_t count)
 	return randomz_buffered_drbg_fill(context, out, count);
 }
 
+#if RANDOM_CLI_DICE
+static int dice_seed_from_io(options *opts, uint8_t seed[32])
+{
+	if (randomz_dice_min_bits(opts->dice_rolls, opts->dice_sides, opts->dice_unordered, &opts->dice_bits) != RANDOMZ_OK) {
+		print_error("invalid dice shape"); return 1;
+	}
+	if (opts->dice_only && opts->dice_bits < 256) {
+		print_error("--dice-only requires at least 256 nominal min-entropy bits"); return 1;
+	}
+	const size_t limit = (size_t)opts->dice_rolls * 11 + 4096;
+	uint8_t *text = malloc(limit + 1);
+	if (!text) { print_error("could not allocate dice transcript storage"); return 1; }
+	uint32_t rolls[RANDOMZ_DICE_MAX_ROLLS];
+	uint8_t os_bytes[32];
+	size_t length = 0;
+	int result = 1;
+	const char *read_error = dice_transcript(opts->dice_source, opts->dice_rolls, opts->dice_sides, text, limit, &length);
+	if (read_error) { print_error(read_error); goto clear; }
+	if (randomz_dice_parse_transcript(text, length, opts->dice_sides, rolls, opts->dice_rolls) != RANDOMZ_OK) {
+		print_error("invalid dice transcript (count or face out of range)"); goto clear;
+	}
+	if (!opts->dice_only) {
+		entropy_source supplemental = {0};
+		int failed = entropy_open(&supplemental, opts->random_source, opts->no_wait);
+		if (!failed) failed = entropy_fill(&supplemental, os_bytes, sizeof(os_bytes));
+		if (supplemental.file) fclose(supplemental.file);
+		if (failed) { print_errorf("entropy %s", supplemental.error); goto clear; }
+	}
+	const uint8_t mode = (uint8_t)((opts->dice_only ? 3 : 1) + (opts->dice_unordered ? 1 : 0));
+	if (randomz_dice_seed(mode, opts->dice_sides, rolls, opts->dice_rolls, opts->dice_only ? NULL : os_bytes,
+		seed, &opts->dice_bits) != RANDOMZ_OK) {
+		print_error("could not derive dice seed"); goto clear;
+	}
+	result = 0;
+clear:
+	dice_wipe(rolls, sizeof(rolls));
+	dice_wipe(os_bytes, sizeof(os_bytes));
+	dice_wipe(text, limit + 1);
+	free(text);
+	return result;
+}
+#endif
+
 /* Process-owned resource: scrub both the key and prefetched bytes on exit. */
 static randomz_buffered_drbg deterministic_state;
 static void cleanup_deterministic_state(void)
@@ -1964,6 +2092,10 @@ static int generate_value(const options *opts, rng_source *source,
 			opts->scale_set ? opts->scale : fixed_integer(1), &value->fixed);
 	case DIST_ZIPF:
 		return randomz_zipf(source->fill, source->context, &opts->zipf_plan, &value->integer);
+	case DIST_EDGE_BIASED:
+		return randomz_edge_biased(source->fill, source->context, &opts->edge_plan, &value->integer);
+	case DIST_LOG_UNIFORM:
+		return randomz_log_uniform(source->fill, source->context, start, end, &value->integer);
 	case DIST_BINOMIAL: {
 		randomz_fixed probability = { INT64_C(4611686018427387904), -1 };
 		if (opts->probability_set) probability = opts->probability;
@@ -2198,38 +2330,21 @@ static int handle_stdin_operation(const options *opts, rng_source *source)
 				status = RANDOMZ_INVALID_ARGUMENT;
 				break;
 			}
-			if (
-#if RANDOM_CLI_CORE_SELECTION
-				random_cli_weight_add(total, weights[i], &total) != RANDOMZ_OK
-#else
-				weights[i] > MAX_EXACT_INTEGER - total
-#endif
-			) {
+			if (random_cli_weight_add(total, weights[i], &total) != RANDOMZ_OK) {
 				print_error("total weighted-item weight must be no larger than 2^53");
 				status = RANDOMZ_INVALID_ARGUMENT;
 				break;
 			}
-#if !RANDOM_CLI_CORE_SELECTION
-			total += weights[i];
-#endif
 			*colon = '\0';
 			list.items[i].length = (size_t)(colon - list.items[i].data);
 		}
-#if RANDOM_CLI_CORE_SELECTION
 		uint8_t reason = 0;
 		if (status == RANDOMZ_OK) {
 			status = random_cli_weighted_total(weights, list.count, &total, &reason);
 			if (reason == 2) print_error("total weighted-item weight must be no larger than 2^53");
 			else if (reason == 3) print_error("total weighted-item weight must be positive");
 		}
-#else
-		if (status == RANDOMZ_OK && total == 0) {
-			print_error("total weighted-item weight must be positive");
-			status = RANDOMZ_INVALID_ARGUMENT;
-		}
-#endif
 		if (status == RANDOMZ_OK) {
-#if RANDOM_CLI_CORE_SELECTION
 			int64_t index;
 			status = random_cli_weighted_index(source->fill, source->context,
 				weights, list.count, &index, &reason);
@@ -2238,19 +2353,6 @@ static int handle_stdin_operation(const options *opts, rng_source *source)
 				fwrite(item.data, 1, item.length, stdout);
 				fputc('\n', stdout);
 			}
-#else
-			int64_t pick;
-			status = rng_range(source, 1, total, &pick);
-			int64_t cumulative = 0;
-			for (size_t i = 0; i < list.count && status == RANDOMZ_OK; ++i) {
-				cumulative += weights[i];
-				if (pick <= cumulative) {
-					fwrite(list.items[i].data, 1, list.items[i].length, stdout);
-					fputc('\n', stdout);
-					break;
-				}
-			}
-#endif
 		}
 		free(weights);
 	}
@@ -2572,6 +2674,8 @@ static const char *distribution_name(distribution dist)
 	case DIST_BINOMIAL: return "binomial";
 	case DIST_CAUCHY: return "cauchy";
 	case DIST_STUDENT_T: return "student-t";
+	case DIST_EDGE_BIASED: return "edge-biased";
+	case DIST_LOG_UNIFORM: return "log-uniform";
 	case DIST_UNIFORM:
 	default: return "uniform";
 	}
@@ -2598,7 +2702,7 @@ static int write_metadata(const options *opts, const randomz_drbg *drbg,
 		} else if (has_bounds) {
 			char number[96];
 			if (write_arg_string(stream, &first, "distribution", distribution_name(opts->dist))) return 1;
-			bool range_scaled = (opts->dist == DIST_UNIFORM || opts->dist == DIST_NORMAL) &&
+			bool range_scaled = range_distribution(opts->dist) &&
 				!(opts->dist == DIST_NORMAL && (opts->mean_set || opts->stddev_set));
 			if (range_scaled) {
 				snprintf(number, sizeof(number), "%" PRId64 "..%" PRId64, start, end);
@@ -2665,8 +2769,20 @@ static int write_metadata(const options *opts, const randomz_drbg *drbg,
 		fputs("{\"sv\":3,\"rv\":\"" RANDOMZ_VERSION "\"", stream);
 	}
 	fputs(",\"notices\":[", stream);
+#if RANDOM_CLI_DICE
+	if (opts->dice_rolls) {
+		fprintf(stream, "\"Dice nominal min-entropy floor: %" PRIu32 " bits (ideal independent fair rolls)\"", opts->dice_bits);
+		if (default_range_notice) fputc(',', stream);
+	}
+#endif
 	if (default_range_notice) state_json_write_string(stream, "with the default range 0..99");
 	fputs("],\"warnings\":[", stream);
+#if RANDOM_CLI_DICE
+	if (opts->dice_only) {
+		state_json_write_string(stream, "Dice-only seed: no OS entropy used");
+		if (debug_warning != NULL) fputc(',', stream);
+	}
+#endif
 	if (debug_warning != NULL) state_json_write_string(stream, debug_warning);
 	fputs("]}\n", stream);
 	return fflush(stream) == EOF || ferror(stream);
@@ -2696,6 +2812,8 @@ static randomz_distribution public_distribution(distribution dist)
 	case DIST_BINOMIAL: return RANDOMZ_DISTRIBUTION_BINOMIAL;
 	case DIST_CAUCHY: return RANDOMZ_DISTRIBUTION_CAUCHY;
 	case DIST_STUDENT_T: return RANDOMZ_DISTRIBUTION_STUDENT_T;
+	case DIST_EDGE_BIASED: return RANDOMZ_DISTRIBUTION_EDGE_BIASED;
+	case DIST_LOG_UNIFORM: return RANDOMZ_DISTRIBUTION_LOG_UNIFORM;
 	case DIST_UNIFORM:
 	default: return 0;
 	}
@@ -2757,6 +2875,12 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 		first = opts->shape_set ? opts->shape : one;
 		second = fixed_integer(opts->ranks_set ? opts->ranks : 1000);
 		break;
+	case DIST_EDGE_BIASED:
+	case DIST_LOG_UNIFORM:
+		title = opts->dist == DIST_EDGE_BIASED ? "Edge-biased integers" : "Log-uniform integers";
+		first = fixed_integer(opts->start_set ? opts->start : (opts->dist == DIST_LOG_UNIFORM ? 1 : 0));
+		second = fixed_integer(opts->end_set ? opts->end : 99);
+		break;
 	case DIST_BINOMIAL:
 		title = "Binomial";
 		first = fixed_integer(opts->trials_set ? opts->trials : 10);
@@ -2798,6 +2922,10 @@ static int print_distribution_view(int argc, char **argv, const options *opts)
 	} else if (opts->dist == DIST_WEIBULL || opts->dist == DIST_PARETO) {
 		printf("Parameters: shape=%s, scale=%s.\n", opts->shape_text != NULL ? opts->shape_text : "2",
 			opts->scale_text != NULL ? opts->scale_text : "1");
+	} else if (fuzz_distribution(opts->dist)) {
+		printf("Parameters: range=%" PRId64 "..%" PRId64 ".\n",
+			opts->start_set ? opts->start : (opts->dist == DIST_LOG_UNIFORM ? 1 : 0),
+			opts->end_set ? opts->end : INT64_C(99));
 	} else if (opts->dist == DIST_ZIPF) {
 		printf("Parameters: exponent=%s, ranks=%" PRIu32 ".\n",
 			opts->shape_text != NULL ? opts->shape_text : "1", opts->ranks_set ? opts->ranks : UINT32_C(1000));
@@ -2870,6 +2998,11 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		uint8_t seed[32];
+#if RANDOM_CLI_DICE
+		if (opts.dice_rolls) {
+			if (dice_seed_from_io(&opts, seed) != 0) return 1;
+		} else
+#endif
 		if (opts.seed_set) {
 			memcpy(seed, opts.seed, 32);
 		} else {
@@ -2898,6 +3031,9 @@ int main(int argc, char **argv)
 			print_error("could not initialize BLAKE3 DRBG");
 			return 1;
 		}
+#if RANDOM_CLI_DICE
+		dice_wipe(seed, sizeof(seed));
+#endif
 		if (opts.state_set && randomz_buffered_drbg_seek(&deterministic_state, opts.state_position) != RANDOMZ_OK) {
 			print_error("state next_pos exceeds the supported position");
 			return 1;
@@ -2926,7 +3062,7 @@ int main(int argc, char **argv)
 	uint64_t count;
 	bool show_defaults = false;
 	if (opts.binary_output) {
-		start = opts.start_set ? opts.start : 0;
+		start = opts.start_set ? opts.start : (opts.dist == DIST_LOG_UNIFORM ? 1 : 0);
 		end = opts.end_set ? opts.end : 255;
 		count = opts.count_set ? (uint64_t)opts.count : 0;
 		if (start < 0) { print_error("start value must be >= 0 for binary output"); return 1; }
@@ -2937,18 +3073,21 @@ int main(int argc, char **argv)
 		if (!opts.start_set && !opts.end_set && range_scaled) {
 			show_defaults = true;
 		}
-		start = opts.start_set ? opts.start : 0;
+		start = opts.start_set ? opts.start : (opts.dist == DIST_LOG_UNIFORM ? 1 : 0);
 		end = opts.end_set ? opts.end : 99;
 		count = opts.count_set ? (uint64_t)opts.count : 1;
 	}
 
-	if (opts.dist == DIST_UNIFORM || opts.dist == DIST_NORMAL) {
+	if (range_distribution(opts.dist)) {
 		if (start > end) { print_error("start value must be less than or equal to end value"); return 1; }
 		uint64_t span = (uint64_t)end - (uint64_t)start;
 		if (span >= UINT64_C(9007199254740992)) {
 			print_error("an inclusive integer range may contain at most 2^53 values");
 			return 1;
 		}
+	}
+	if (opts.dist == DIST_EDGE_BIASED && randomz_edge_prepare(start, end, &opts.edge_plan) != RANDOMZ_OK) {
+		print_error("could not prepare edge-biased parameters"); return 1;
 	}
 	if (show_defaults && !opts.binary_output) {
 		default_range_notice = true;

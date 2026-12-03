@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,7 +22,8 @@ typedef enum randomz_status {
 	RANDOMZ_ENTROPY_ERROR = 2,
 	RANDOMZ_POSITION_OVERFLOW = 3,
 	RANDOMZ_BUFFER_TOO_SMALL = 4,
-	RANDOMZ_NUMERIC_ERROR = 5
+	RANDOMZ_NUMERIC_ERROR = 5,
+	RANDOMZ_SAMPLING_EXHAUSTED = 6
 } randomz_status;
 
 typedef struct randomz_fixed {
@@ -44,7 +46,9 @@ typedef enum randomz_distribution {
 	RANDOMZ_DISTRIBUTION_ZIPF = 10,
 	RANDOMZ_DISTRIBUTION_BINOMIAL = 11,
 	RANDOMZ_DISTRIBUTION_CAUCHY = 12,
-	RANDOMZ_DISTRIBUTION_STUDENT_T = 13
+	RANDOMZ_DISTRIBUTION_STUDENT_T = 13,
+	RANDOMZ_DISTRIBUTION_EDGE_BIASED = 14,
+	RANDOMZ_DISTRIBUTION_LOG_UNIFORM = 15
 } randomz_distribution;
 
 /* Caller-owned, trivially serializable, and sensitive when secretly seeded.
@@ -62,6 +66,13 @@ typedef int (*randomz_fill_fn)(void *context, uint8_t *out, size_t count);
 /* BLAKE3 KDF(seed_material) -> keyed empty-message XOF at byte position zero. */
 int randomz_drbg_init(randomz_drbg *state,
 	const uint8_t seed_material[RANDOMZ_DRBG_KEY_BYTES]);
+/* Experimental library-only event stream: opaque namespace (1..255 bytes)
+ * plus exactly 16 event bytes. Use big-endian encoding for a numeric ID.
+ * Reopening an address intentionally replays from cursor zero. Invalid
+ * parameters leave state unchanged. Addressing supplies no entropy. */
+int randomz_experimental_event_drbg_init(randomz_drbg *state,
+	const uint8_t seed_material[RANDOMZ_DRBG_KEY_BYTES],
+	const uint8_t *namespace_bytes, size_t namespace_len, const uint8_t event_id[16]);
 int randomz_drbg_set_state(randomz_drbg *state,
 	const uint8_t key[RANDOMZ_DRBG_KEY_BYTES], uint64_t position);
 int randomz_drbg_get_state(const randomz_drbg *state,
@@ -72,6 +83,17 @@ int randomz_drbg_fill(randomz_drbg *state, uint8_t *out, size_t count);
 int randomz_drbg_u32(randomz_drbg *state, uint32_t *out);
 int randomz_drbg_u64(randomz_drbg *state, uint64_t *out);
 void randomz_drbg_zeroize(randomz_drbg *state);
+
+/* Physical dice: 1..4096 rolls, sides >= 2. Modes 1/2 require 32 OS bytes;
+ * 3/4 reject OS bytes and require >=256 nominal min-entropy bits. Modes 2/4
+ * canonicalize unordered rolls. `seed` is unchanged on failure. Transcript
+ * parsing may write partial caller scratch, which must be discarded on error. */
+#define RANDOMZ_DICE_MAX_ROLLS 4096
+int randomz_dice_min_bits(size_t rolls, uint32_t sides, bool sorted, uint32_t *out);
+int randomz_dice_parse_transcript(const uint8_t *text, size_t length, uint32_t sides,
+	uint32_t *rolls, size_t count);
+int randomz_dice_seed(uint8_t mode, uint32_t sides, const uint32_t *rolls, size_t count,
+	const uint8_t os[32], uint8_t seed[32], uint32_t *min_bits);
 
 /* Optional small-draw acceleration. Storage is caller-owned and sensitive.
  * Treat fields as private: use buffered setters, not the unbuffered setters
@@ -101,6 +123,25 @@ int randomz_uniform(randomz_fill_fn fill, void *context, randomz_fixed *out);
  * mutation; out-of-range candidates are rejected, never endpoint-clamped. */
 int randomz_normal_int(randomz_fill_fn fill, void *context,
 	int64_t start, int64_t end, int64_t *out);
+/* Weighted integer prefix v1; a zero-based index. Nonnegative weights must
+ * sum to 1..2^53. No source call on error or when total is exactly one.
+ * Optional reason: 1 negative, 2 overflow, 3 zero total. All failure outputs
+ * except reason are unchanged. */
+int randomz_weight_add(int64_t total, int64_t weight, int64_t *out);
+int randomz_weighted_total(const int64_t *weights, size_t count, int64_t *total, uint8_t *reason);
+int randomz_weighted_index(randomz_fill_fn fill, void *context, const int64_t *weights,
+	size_t count, int64_t *index, uint8_t *reason);
+/* Prepared fuzzing integer samplers. Do not mutate prepared plans. Both use
+ * inclusive exact ranges; log-uniform requires strictly positive endpoints. */
+#define RANDOMZ_EDGE_CAPACITY 320
+typedef struct randomz_edge_plan {
+	int64_t lo, hi;
+	int64_t anchors[RANDOMZ_EDGE_CAPACITY];
+	size_t count;
+} randomz_edge_plan;
+int randomz_edge_prepare(int64_t lo, int64_t hi, randomz_edge_plan *out);
+int randomz_edge_biased(randomz_fill_fn, void *, const randomz_edge_plan *, int64_t *);
+int randomz_log_uniform(randomz_fill_fn, void *, int64_t lo, int64_t hi, int64_t *);
 /* Caller-buffer batching; O(count) expected work and O(1) workspace.
  * AUTO currently selects scalar arithmetic: AVX2 has no measured consistent
  * advantage for this Zig kernel. SIMD explicitly opts into AVX2 where supported

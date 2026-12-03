@@ -1,10 +1,11 @@
 import Fixed
 import Geometric
+import FuzzRanges
 
 # Canonical chart geometry: integer relative heights, exact axis bounds and
 # a stem-rendering hint. Terminal, pixels and encodings live elsewhere.
 Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.{
-	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull, Pareto, Zipf, Binomial, Cauchy, StudentT]
+	Kind := [Normal, Exponential, Poisson, Geometric, LogNormal, Beta, Gamma, Weibull, Pareto, Zipf, Binomial, Cauchy, StudentT, EdgeBiased, LogUniform]
 
 	heights : Chart -> List(U16)
 	heights = |model| model.heights
@@ -80,8 +81,55 @@ Chart :: { heights : List(U16), x_min : Fixed, x_max : Fixed, discrete : Bool }.
 			Binomial => binomial(first, second, capacity)
 			Cauchy => student_t(one, second, first, capacity)
 			StudentT => student_t(first, second, Fixed.zero, capacity)
+			EdgeBiased => fuzz(first, second, capacity, Bool.True)
+			LogUniform => fuzz(first, second, capacity, Bool.False)
 		}
 	}
+}
+
+fuzz_offset : I64, I64, I64 -> I64
+fuzz_offset = |index, denominator, span| index * span.div_trunc_by(denominator) +
+	(index * span.rem_by(denominator) + denominator.div_trunc_by(2)).div_trunc_by(denominator)
+
+fuzz : Fixed, Fixed, U64, Bool -> Try(Chart, [Invalid, Numeric, DivisionByZero])
+fuzz = |lo_value, hi_value, capacity, edge| {
+	lo = lo_value.to_int_trunc()
+	hi = hi_value.to_int_trunc()
+	if !lo_value.is_eq(Fixed.from_int(lo)) or !hi_value.is_eq(Fixed.from_int(hi)) or
+		!FuzzRanges.valid(lo, hi) or (!edge and lo < 1) return Err(Invalid)
+	span = hi - lo
+	length = (span + 1).to_u64_wrap()
+	count = if length <= capacity length else capacity
+	if count == 1 return Ok({ heights: [65535], x_min: lo_value, x_max: hi_value, discrete: Bool.True })
+	denominator = (count - 1).to_i64_wrap()
+	var $heights = []
+	if edge {
+		points = FuzzRanges.anchors(lo, hi)?
+		n = points.len().to_i64_wrap()
+		base = height(Fixed.from_int(n).div(Fixed.from_int(span + 1 + n))?)?
+		$heights = List.repeat(base, count)
+		var $index = 0.U64
+		for point in points {
+			while $index + 1 < count {
+				column = $index.to_i64_wrap()
+				left = fuzz_offset(column, denominator, span)
+				right = fuzz_offset(column + 1, denominator, span)
+				if 2 * (point - lo - left) <= right - left break
+				$index = $index + 1
+			}
+			$heights = match $heights.set($index, 65535) {
+				Ok(values) => values
+				Err(_) => return Err(Invalid)
+			}
+		}
+	} else {
+		for i in 0..<count {
+			point = lo + fuzz_offset(i.to_i64_wrap(), denominator, span)
+			value = height(lo_value.div(Fixed.from_int(point))?)?
+			$heights = $heights.append(value)
+		}
+	}
+	Ok({ heights: $heights, x_min: lo_value, x_max: hi_value, discrete: length <= capacity })
 }
 
 binomial : Fixed, Fixed, U64 -> Try(Chart, [Invalid, Numeric, DivisionByZero])

@@ -350,6 +350,15 @@ function M.curve(key, first, second, capacity)
 	if key == "binomial" then return binomial_curve(first, second, capacity) end
 	if key == "cauchy" then return student_t_curve(ONE, second, first, capacity) end
 	if key == "student_t" then return student_t_curve(first, second, ZERO, capacity) end
+	if key == "edge_biased" or key == "log_uniform" then
+		local ranges = require('fuzz_ranges')
+		local lo, hi = tonumber(fx.to_int_trunc(unpack(first))), tonumber(fx.to_int_trunc(unpack(second)))
+		assert(cmp(first, fixed(lo)) == 0 and cmp(second, fixed(hi)) == 0, 'fuzz chart bounds must be exact integers')
+		local edge = key == "edge_biased"
+		local plan = (edge and ranges.prepare_edge or ranges.prepare_log)(lo, hi)
+		local heights, count = ranges.curve(plan, edge, capacity)
+		return heights, count, first, second, count == hi - lo + 1
+	end
 	error("unknown distribution view: " .. tostring(key))
 end
 
@@ -409,7 +418,8 @@ local function axis_legend(key, low, high)
 	local x = {}
 	for i = 0, 4 do x[i] = tick_label((4 - i) * a + i * b) end
 	local factor = scale == 0 and "" or ("; multiply x labels by 2^%d"):format(scale)
-	local kind = (key == "poisson" or key == "geometric" or key == "zipf" or key == "binomial") and "mass" or "density"
+	local kind = (key == "poisson" or key == "geometric" or key == "zipf" or key == "binomial" or
+		key == "edge_biased" or key == "log_uniform") and "mass" or "density"
 	return ("Horizontal axis: %s to %s (ticks: %s, %s, %s)%s.\n" ..
 		"Vertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).")
 		:format(x[0], x[4], x[1], x[2], x[3], factor, kind)

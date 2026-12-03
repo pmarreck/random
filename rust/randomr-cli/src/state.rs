@@ -118,6 +118,8 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				"binomial" => Mode::Binomial,
 				"cauchy" => Mode::Cauchy,
 				"student-t" => Mode::StudentT,
+				"edge-biased" => Mode::EdgeBiased,
+				"log-uniform" => Mode::LogUniform,
 				_ => return Err("state distribution is unsupported".to_owned()),
 			};
 			options.mode_count = usize::from(options.mode != Mode::Uniform);
@@ -241,7 +243,7 @@ pub fn apply(options: &mut Options, text: &str, positional: &[String]) -> Result
 				inherit_fixed(&mut options.shape, &mut args, "df")?;
 				inherit_fixed(&mut options.scale, &mut args, "scale")?;
 			}
-			Mode::Uniform => {}
+			Mode::Uniform | Mode::EdgeBiased | Mode::LogUniform => {}
 		}
 	}
 	for (key, value) in [

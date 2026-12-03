@@ -167,6 +167,9 @@ random --zipf=1.5 --ranks 30 --view   # chart the probability of ranks 1 through
 random --binomial=625 --probability=0.27 --view # chart successes in 625 trials
 random --cauchy --location=-2 --scale=3 --view # shift and scale heavy tails
 random --student-t=7.5 --scale=0.5 --view     # tune tail weight with degrees of freedom
+random --edge-biased -1000..1000 -c 10      # test boundaries and nearby values
+random --log-uniform 1..1048576 -c 10       # sample sizes across many scales
+random --log-uniform 3..1024 --view --utf8  # see the mass for that exact range
 random --exponential --precision 6  # truncate fractional output to 6 places
 random -d --seed 42 -c 5            # 5 reproducible numbers
 state=$(random -d --seed 42 d20 2>&1 >/dev/null)
@@ -381,6 +384,29 @@ that it is unavailable. Any other source error, policy denial, or short read
 fails closed. `--random-source PATH` selects an explicit byte source, chiefly
 for deterministic testing; `--no-wait` requests `GRND_NONBLOCK` on a
 `getrandom` backend.
+
+#### Physical dice seeds
+
+`random` (LuaJIT or canonical Zig), `randomz`, and `randomr` accept
+`--dice 5d20` to mix exactly five d20 faces with 32 fresh OS bytes. If the OS
+read fails, generation fails. Rolls are read from the controlling terminal;
+separate faces by whitespace and finish with a blank line. For automation,
+`--dice-source PATH` accepts a complete transcript from an explicit file or
+pipe path. Roll values are never command-line arguments and never appear in
+sample output or JSON metadata. The terminal itself may echo input, so use an
+unlogged terminal. Ordinary stdin remains available to `--choose`,
+`--shuffle`, and `--weighted`.
+
+Decide the order before rolling: use one die sequentially, or predeclare a
+color/position order. Also decide how to handle a cocked or off-table die
+before starting; do not selectively reroll valid outcomes. `--dice-unordered`
+sorts faces deliberately and credits the lower min-entropy of the resulting
+multiset. `--dice-only 60d20` makes the absence of OS entropy explicit and must
+reach at least 256 nominal bits under the ideal independent-fair-dice model.
+Neither this calculation nor hashing can guarantee the quality of actual rolls.
+The replay seed appears in normal continuation JSON: treat it as a secret if
+the original stream must remain unpredictable. The Lean, Roc and Bend CLIs
+can replay that seed with `--seed`; they do not collect dice transcripts.
 
 The Apple, FreeBSD, OpenBSD, and NetBSD C frontends are cross-compile gated on
 x86_64 and aarch64. Zig 0.16 does not supply usable cross-link sysroots for

@@ -1,5 +1,6 @@
 mod chart;
 mod decimal;
+mod dice_io;
 mod options;
 mod state;
 
@@ -129,13 +130,18 @@ fn run() -> Result<(), CliError> {
 		return print_view(&args, &options).map_err(CliError::from);
 	}
 	let mut notices = Vec::new();
-	let mut source = make_source(&mut options)?;
+	let mut source = make_source(&mut options, &mut notices)?;
 	if options.choose || options.shuffle || options.weighted {
 		stdin_operation(&options, &mut source)?;
 		return emit_metadata(&options, &source, None, &notices);
 	}
 
 	let (start, end, count, show_defaults) = generation_bounds(&options)?;
+	if options.mode == Mode::EdgeBiased {
+		options.edge_plan = Some(Box::new(
+			randomr::EdgeBiased::new(start, end).map_err(core_error)?,
+		));
+	}
 	if show_defaults {
 		notices.push("with the default range 0..99".to_owned());
 	}
@@ -156,20 +162,26 @@ fn normalize_args(os_args: &[OsString]) -> Result<(Vec<String>, Vec<PathBuf>), S
 	let mut index = 1_usize;
 	while index < os_args.len() {
 		let argument = &os_args[index];
-		if argument == "--random-source" {
-			text.push("--random-source".to_owned());
+		if argument == "--random-source" || argument == "--dice-source" {
+			text.push(
+				argument
+					.to_str()
+					.expect("matched ASCII path flag")
+					.to_owned(),
+			);
 			index += 1;
 			if index < os_args.len() {
 				text.push(normalize_path_argument(&os_args[index], &mut paths));
 			}
 		} else if let Some(argument) = argument.to_str() {
 			text.push(argument.to_owned());
-		} else if let Some(path) = attached_random_source(argument) {
+		} else if let Some((flag, path)) = attached_source(argument) {
 			let sentinel = normalize_path_argument(path.as_os_str(), &mut paths);
-			text.push(format!("--random-source={sentinel}"));
+			text.push(format!("{flag}={sentinel}"));
 		} else {
 			return Err(
-				"arguments other than --random-source paths must be valid UTF-8".to_owned(),
+				"arguments other than --random-source and --dice-source paths must be valid UTF-8"
+					.to_owned(),
 			);
 		}
 		index += 1;
@@ -188,10 +200,12 @@ fn normalize_path_argument(path: &OsStr, paths: &mut Vec<PathBuf>) -> String {
 }
 
 fn restore_os_path(options: &mut Options, paths: &[PathBuf]) -> Result<(), String> {
-	let Some(path) = &options.random_source else {
-		return Ok(());
-	};
-	let Some(text) = path.to_str() else {
+	restore_path(&mut options.random_source, paths)?;
+	restore_path(&mut options.dice.path, paths)
+}
+
+fn restore_path(path: &mut Option<PathBuf>, paths: &[PathBuf]) -> Result<(), String> {
+	let Some(text) = path.as_ref().and_then(|p| p.to_str()) else {
 		return Ok(());
 	};
 	let Some(index) = text.strip_prefix(OS_PATH_SENTINEL) else {
@@ -200,7 +214,7 @@ fn restore_os_path(options: &mut Options, paths: &[PathBuf]) -> Result<(), Strin
 	let index = index
 		.parse::<usize>()
 		.map_err(|_| "internal random-source path marker is invalid".to_owned())?;
-	options.random_source = Some(
+	*path = Some(
 		paths
 			.get(index)
 			.ok_or_else(|| "internal random-source path marker is missing".to_owned())?
@@ -210,24 +224,55 @@ fn restore_os_path(options: &mut Options, paths: &[PathBuf]) -> Result<(), Strin
 }
 
 #[cfg(unix)]
-fn attached_random_source(argument: &OsStr) -> Option<PathBuf> {
+fn attached_source(argument: &OsStr) -> Option<(&'static str, PathBuf)> {
 	use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-	argument
-		.as_bytes()
-		.strip_prefix(b"--random-source=")
-		.map(|path| PathBuf::from(OsString::from_vec(path.to_vec())))
+	[
+		("--random-source", &b"--random-source="[..]),
+		("--dice-source", &b"--dice-source="[..]),
+	]
+	.into_iter()
+	.find_map(|(flag, prefix)| {
+		argument
+			.as_bytes()
+			.strip_prefix(prefix)
+			.map(|path| (flag, PathBuf::from(OsString::from_vec(path.to_vec()))))
+	})
 }
 
 #[cfg(not(unix))]
-fn attached_random_source(_argument: &OsStr) -> Option<PathBuf> {
+fn attached_source(_argument: &OsStr) -> Option<(&'static str, PathBuf)> {
 	None
 }
 
-fn make_source(options: &mut Options) -> Result<Source, String> {
+fn make_source(options: &mut Options, notices: &mut Vec<String>) -> Result<Source, String> {
 	if options.deterministic {
 		let mut seed = Zeroizing::new([0_u8; 32]);
-		if let Some(provided) = options.seed.as_ref() {
+		if let Some((rolls, sides)) = options.dice.shape {
+			use randomr::dice_entropy::{derive, min_bits, parse_transcript};
+			let mode = options.dice.mode();
+			let minimum = min_bits(rolls, sides, mode.sorted()).map_err(core_error)?;
+			if mode.dice_only() && minimum < 256 {
+				return Err("--dice-only requires at least 256 nominal min-entropy bits".to_owned());
+			}
+			let transcript = options.dice.read(rolls, sides)?;
+			let values = parse_transcript(&transcript, rolls, sides)
+				.map_err(|_| "invalid dice transcript (count or face out of range)".to_owned())?;
+			let mut bytes = Zeroizing::new([0; 32]);
+			let os = if mode.dice_only() {
+				None
+			} else {
+				entropy_source(options)?
+					.fill_exact(&mut *bytes)
+					.map_err(entropy_error)?;
+				Some(&*bytes)
+			};
+			let (derived, minimum) = derive(mode, sides, &values, os).map_err(core_error)?;
+			seed.copy_from_slice(&*derived);
+			notices.push(format!(
+				"Dice nominal min-entropy floor: {minimum} bits (ideal independent fair rolls)"
+			));
+		} else if let Some(provided) = options.seed.as_ref() {
 			seed.copy_from_slice(provided);
 		} else if let Some(value) = env::var_os("DRANDOMR_SEED").filter(|value| !value.is_empty()) {
 			let text = value.to_string_lossy();
@@ -290,7 +335,11 @@ fn emit_metadata(
 		}
 		output.push_str(&state::quote(notice));
 	}
-	output.push_str("],\"warnings\":[]}\n");
+	output.push_str("],\"warnings\":[");
+	if options.dice.only {
+		output.push_str(&state::quote("Dice-only seed: no OS entropy used"));
+	}
+	output.push_str("]}\n");
 	if options.state_stdout {
 		let stdout = io::stdout();
 		let mut stream = stdout.lock();
@@ -342,9 +391,11 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 			Mode::Binomial => "binomial",
 			Mode::Cauchy => "cauchy",
 			Mode::StudentT => "student-t",
+			Mode::EdgeBiased => "edge-biased",
+			Mode::LogUniform => "log-uniform",
 		},
 	);
-	let range_scaled = matches!(options.mode, Mode::Uniform | Mode::Normal)
+	let range_scaled = options.mode.accepts_range()
 		&& !(options.mode == Mode::Normal && (options.mean.is_some() || options.stddev.is_some()));
 	if range_scaled {
 		push_string(&mut fields, "range", &format!("{start}..{end}"));
@@ -406,7 +457,7 @@ fn canonical_args(options: &Options, bounds: Option<(i64, i64, u64)>) -> String 
 				options.beta.as_ref().map_or("2", |value| &value.1),
 			);
 		}
-		Mode::Uniform | Mode::Normal => {}
+		Mode::Uniform | Mode::Normal | Mode::EdgeBiased | Mode::LogUniform => {}
 		Mode::Gamma => {
 			push_string(
 				&mut fields,
@@ -531,9 +582,10 @@ fn entropy_source(options: &Options) -> Result<Source, String> {
 }
 
 fn generation_bounds(options: &Options) -> Result<(i64, i64, u64, bool), String> {
-	let (start, end) = options
-		.range
-		.unwrap_or(if options.binary { (0, 255) } else { (0, 99) });
+	let (start, end) = options.range.unwrap_or((
+		options.mode.default_first(),
+		if options.binary { 255 } else { 99 },
+	));
 	let count =
 		u64::try_from(options.count.unwrap_or(1)).map_err(|_| "invalid count".to_owned())?;
 	if options.binary {
@@ -544,7 +596,7 @@ fn generation_bounds(options: &Options) -> Result<(i64, i64, u64, bool), String>
 			return Err("end value must be <= 255 for binary output".to_owned());
 		}
 	}
-	if matches!(options.mode, Mode::Uniform | Mode::Normal) {
+	if options.mode.accepts_range() {
 		if start > end {
 			return Err("start value must be less than or equal to end value".to_owned());
 		}
@@ -652,6 +704,19 @@ fn generate(
 				.as_ref()
 				.ok_or("Zipf parameters are absent")?
 				.sample(source)
+				.map_err(core_error)?,
+		),
+		Mode::EdgeBiased => Value::Integer(
+			options
+				.edge_plan
+				.as_ref()
+				.ok_or("edge plan is absent")?
+				.sample(source)
+				.map_err(core_error)?,
+		),
+		Mode::LogUniform => Value::Integer(
+			randomr::LogUniform::new(start, end)
+				.and_then(|plan| plan.sample(source))
 				.map_err(core_error)?,
 		),
 		Mode::Binomial => Value::Integer(
@@ -1249,6 +1314,8 @@ fn selected_help_mode(args: &[String], program: &str) -> Mode {
 			"--pareto" => Some(Mode::Pareto),
 			_ if argument.starts_with("--pareto=") => Some(Mode::Pareto),
 			"--zipf" => Some(Mode::Zipf),
+			"--edge-biased" => Some(Mode::EdgeBiased),
+			"--log-uniform" => Some(Mode::LogUniform),
 			_ if argument.starts_with("--zipf=") => Some(Mode::Zipf),
 			"--binomial" => Some(Mode::Binomial),
 			_ if argument.starts_with("--binomial=") => Some(Mode::Binomial),
@@ -1280,6 +1347,8 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"True-random mode uses fresh OS CSPRNG entropy; deterministic mode uses\n",
 			"a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.\n",
 			"A positional dN rolls an N-sided die by selecting uniformly from 1..N.\n",
+			"Physical dice seeding (random, randomz, randomr): --dice MdN mixes OS bytes;\n",
+			"--dice-only MdN requires 256 nominal bits. See README for transcript options.\n",
 			"\n",
 			"Distribution charts:\n",
 			"  Add --help to a distribution for its default chart.\n",
@@ -1303,6 +1372,8 @@ fn print_help(program: &str, args: &[String]) -> Result<(), String> {
 			"      --weibull[=K]   Weibull distribution; default shape 2, scale 1\n",
 			"      --pareto[=K]    Pareto distribution; default shape 2, scale 1\n",
 			"      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000\n",
+			"      --edge-biased   Integers biased toward bounds, zero and power-of-two edges\n",
+			"      --log-uniform   Positive integers weighted by reciprocal size\n",
 			"      --binomial[=N]  Binomial successes; default trials 10, probability 0.5\n",
 			"      --cauchy        Cauchy distribution; default location 0, scale 1\n",
 			"      --student-t[=D] Student-t distribution; default degrees 5, scale 1\n",
@@ -1397,6 +1468,8 @@ fn print_help_chart(args: &[String], mode: Mode) -> Result<(), String> {
 		Mode::Binomial => "binomial",
 		Mode::Cauchy => "cauchy",
 		Mode::StudentT => "student_t",
+		Mode::EdgeBiased => "edge_biased",
+		Mode::LogUniform => "log_uniform",
 		Mode::Uniform => unreachable!(),
 	};
 	let embedded = chart::embedded(key).ok_or_else(|| "embedded chart is absent".to_owned())?;
@@ -1562,6 +1635,20 @@ fn print_view(args: &[String], options: &Options) -> Result<(), String> {
 				options.scale.as_ref().map_or("1", |v| &v.1)
 			),
 		),
+		Mode::EdgeBiased | Mode::LogUniform => {
+			let (lo, hi) = options.range.unwrap_or((options.mode.default_first(), 99));
+			let title = if options.mode == Mode::EdgeBiased {
+				"Edge-biased integers"
+			} else {
+				"Log-uniform integers"
+			};
+			(
+				title,
+				Fixed::from_i64(lo),
+				Fixed::from_i64(hi),
+				format!("Parameters: range={lo}..{hi}."),
+			)
+		}
 	};
 	let renderer = Renderer::select(args)?;
 	let stdout = io::stdout();
@@ -1592,6 +1679,8 @@ fn distribution(mode: Mode) -> randomr::Distribution {
 		Mode::Binomial => randomr::Distribution::Binomial,
 		Mode::Cauchy => randomr::Distribution::Cauchy,
 		Mode::StudentT => randomr::Distribution::StudentT,
+		Mode::EdgeBiased => randomr::Distribution::EdgeBiased,
+		Mode::LogUniform => randomr::Distribution::LogUniform,
 		Mode::Uniform => unreachable!(),
 	}
 }
@@ -1727,6 +1816,27 @@ mod unix_argument_tests {
 	}
 
 	#[test]
+	fn non_utf8_dice_source_paths_survive_both_spellings_with_os_source() {
+		let rolls = OsString::from_vec(b"/tmp/randomr-rolls-\xff".to_vec());
+		let entropy = OsString::from_vec(b"/tmp/randomr-entropy-\xfe".to_vec());
+		for mut arguments in [
+			vec![OsString::from("--dice-source"), rolls.clone()],
+			vec![OsString::from_vec(
+				[b"--dice-source=".as_slice(), rolls.as_bytes()].concat(),
+			)],
+		] {
+			let mut full = vec![OsString::from("randomr"), OsString::from("--dice=5d20")];
+			full.append(&mut arguments);
+			full.extend([OsString::from("--random-source"), entropy.clone()]);
+			let (text, paths) = normalize_args(&full).unwrap();
+			let mut options = options::parse(&text, "randomr").unwrap();
+			restore_os_path(&mut options, &paths).unwrap();
+			assert_eq!(options.dice.path.as_deref(), Some(Path::new(&rolls)));
+			assert_eq!(options.random_source.as_deref(), Some(Path::new(&entropy)));
+		}
+	}
+
+	#[test]
 	fn non_utf8_non_path_argument_is_a_clean_error() {
 		let arguments = [
 			OsString::from("randomr"),
@@ -1734,7 +1844,7 @@ mod unix_argument_tests {
 		];
 		assert_eq!(
 			normalize_args(&arguments).unwrap_err(),
-			"arguments other than --random-source paths must be valid UTF-8"
+			"arguments other than --random-source and --dice-source paths must be valid UTF-8"
 		);
 	}
 }

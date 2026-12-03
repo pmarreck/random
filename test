@@ -38,6 +38,8 @@ REQUIRED_SUITES+=(bend2_ffi_test bend2_cli_test)
 REQUIRED_SUITES+=(bend_full_benchmark_test)
 REQUIRED_SUITES+=(stats_model_test build_arch_test)
 REQUIRED_SUITES+=(power_law_test count_tail_test)
+REQUIRED_SUITES+=(event_rng_test)
+REQUIRED_SUITES+=(dice_entropy_test fuzz_ranges_test)
 if roc_native_host_supported; then
 	REQUIRED_SUITES+=(roc_core_test roc_native_test roc_cli_test)
 fi

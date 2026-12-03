@@ -9,6 +9,10 @@ local bit = require("bit")
 local script = (arg and arg[0]) or "tools/generate_distribution_charts.lua"
 local tools_dir = script:match("^(.*)/[^/]+$") or "."
 local root = tools_dir .. "/.."
+package.path = root .. '/lib/?.lua;' .. package.path
+local anchors = {}
+local edge = require('fuzz_ranges').prepare_edge(0, 99)
+for _, x in ipairs(edge.anchors) do anchors[x] = true end
 
 local WIDTH, HEIGHT = 336, 144
 local LEFT, RIGHT, TOP, BOTTOM = 18, WIDTH - 9, 8, HEIGHT - 18
@@ -116,6 +120,22 @@ local charts = {
 		parameters = "Default degrees=5, scale=1; use --student-t[=D] and --scale.",
 		xmin = -7.2, xmax = 7.2,
 		value = function(x) return (1 + x*x / 5) ^ -3 end,
+	},
+	{
+		key = "edge_biased",
+		title = "Edge-biased integers",
+		parameters = "Default range 0..99; half the draws target bounds and power-of-two edges.",
+		xmin = 0, xmax = 99,
+		discrete = true,
+		value = function(x) return 0.5 / 100 + (anchors[x] and 0.5 / #edge.anchors or 0) end,
+	},
+	{
+		key = "log_uniform",
+		title = "Log-uniform integers",
+		parameters = "Default range 1..99; a positive integer k has probability proportional to 1/k.",
+		xmin = 1, xmax = 99,
+		discrete = true,
+		value = function(x) return 1 / x end,
 	},
 }
 

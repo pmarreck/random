@@ -122,7 +122,7 @@ echo "Testing the complete cross-implementation CLI help contract..."
 compare_case "--help" --help
 compare_case "-h" -h
 distributions=(--normalized --exponential --poisson --log-normal --beta --gamma --weibull
-	--pareto --zipf --geometric --binomial --cauchy --student-t)
+	--pareto --zipf --geometric --binomial --cauchy --student-t --edge-biased --log-uniform)
 for distribution in "${distributions[@]}"; do
 	compare_case "$distribution --help" "$distribution" --help
 done
@@ -151,6 +151,32 @@ compare_case "Binomial unit probability" --binomial=10 --probability=1 --view --
 compare_case "Binomial beta split and compressed axis" --binomial=65536 --probability=0.62 --view --utf8
 compare_case "Cauchy shifted and scaled axis" --cauchy --location=-2 --scale=3 --view --utf8
 compare_case "Student-t nonintegral degrees" --student-t=7.5 --scale=0.5 --view --utf8
+compare_case "Edge-biased signed bounded chart" --edge-biased -3..10 --view --utf8
+compare_case "Edge-biased compressed chart" --edge-biased -1099511627776..1099511627777 --view --utf8
+compare_case "Log-uniform single size chart" --log-uniform 1024..1024 --view --utf8
+compare_case "Log-uniform compressed sizes" --log-uniform 1..9007199254740992 --view --utf8
+refusals=0
+reject_chart()
+{
+	local message="$1" cli output status error error_status
+	shift
+	for cli in "${clis[@]}"; do
+		refusals=$((refusals + 1))
+		output=$("$cli" "$@" --view --utf8 2>/dev/null)
+		status=$?
+		error=$("$cli" "$@" --view --utf8 2>&1 >/dev/null)
+		error_status=$?
+		if [ "$status" -ne 1 ] || [ "$error_status" -ne 1 ] || [ -n "$output" ] ||
+			! jq -e --arg message "$message" '.error.message == $message' <<<"$error" >/dev/null; then
+			printf 'help test FAILED: %s %s did not refuse before printing a chart: %s\n' "$cli" "$*" "$error" >&2
+			fails=$((fails + 1))
+		fi
+	done
+}
+reject_chart "fuzz chart range must be ordered and contain at most 2^53 values" --edge-biased 5..1
+reject_chart "fuzz chart range must be ordered and contain at most 2^53 values" --edge-biased -9007199254740992..0
+reject_chart "fuzz chart range must be ordered and contain at most 2^53 values" --log-uniform 20..3
+reject_chart "log-uniform sizes must be positive" --log-uniform -1..9
 for renderer in --kitty --sixel; do
 	compare_case "exponential view via $renderer" --exponential --rate=4 --view "$renderer"
 	compare_case "Gamma view via $renderer" --gamma=0.5 --rate=2.5 --view "$renderer"
@@ -160,6 +186,8 @@ for renderer in --kitty --sixel; do
 	compare_case "Binomial view via $renderer" --binomial=625 --probability=0.27 --view "$renderer"
 	compare_case "Cauchy view via $renderer" --cauchy --location=-2 --scale=3 --view "$renderer"
 	compare_case "Student-t view via $renderer" --student-t=7.5 --scale=0.5 --view "$renderer"
+	compare_case "Edge-biased view via $renderer" --edge-biased -10..30 --view "$renderer"
+	compare_case "Log-uniform view via $renderer" --log-uniform 3..1024 --view "$renderer"
 done
 
 if [ "$fails" -ne 0 ]; then
@@ -167,4 +195,4 @@ if [ "$fails" -ne 0 ]; then
 	exit 1
 fi
 
-echo "help test PASSED: $checks complete outputs agree after namespace normalization"
+echo "help test PASSED: $checks complete outputs agree after namespace normalization; $refusals invalid charts left stdout empty"

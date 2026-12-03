@@ -603,6 +603,8 @@ local view_titles = {
 	binomial = "Binomial",
 	cauchy = "Cauchy",
 	student_t = "Student-t",
+	edge_biased = "Edge-biased integers",
+	log_uniform = "Log-uniform integers",
 }
 
 local function selected_distribution_key(options)
@@ -619,12 +621,14 @@ local function selected_distribution_key(options)
 	if options.binomial then return "binomial" end
 	if options.cauchy then return "cauchy" end
 	if options.student_t then return "student_t" end
+	if options.edge_biased then return "edge_biased" end
+	if options.log_uniform then return "log_uniform" end
 	return nil
 end
 
 local function supports_range(options)
 	local key = selected_distribution_key(options)
-	return key == nil or key == "normal"
+	return key == nil or key == "normal" or key == "edge_biased" or key == "log_uniform"
 end
 
 local function distribution_view_spec(options)
@@ -674,6 +678,9 @@ local function distribution_view_spec(options)
 	elseif key == "student_t" then
 		return key, options.shape or {FIVE_M, FIVE_E}, options.scale or one,
 			("Parameters: degrees=%s, scale=%s."):format(options.shape_text or "5", options.scale_text or "1")
+	elseif key == "edge_biased" or key == "log_uniform" then
+		local lo, hi = options.start_val or (options.log_uniform and 1 or 0), options.end_val or 99
+		return key, {fx.from_int(lo)}, {fx.from_int(hi)}, ("Parameters: range=%.0f..%.0f."):format(lo, hi)
 	end
 end
 
@@ -720,6 +727,7 @@ local function help_distribution(invocation)
 		["--log-normal"] = "log_normal", ["--beta"] = "beta", ["--gamma"] = "gamma",
 		["--weibull"] = "weibull", ["--pareto"] = "pareto", ["--zipf"] = "zipf",
 		["--binomial"] = "binomial", ["--cauchy"] = "cauchy", ["--student-t"] = "student_t",
+		["--edge-biased"] = "edge_biased", ["--log-uniform"] = "log_uniform",
 	}
 	for _, value in ipairs(argv) do
 		local candidate = flag_to_distribution[value]
@@ -766,6 +774,8 @@ local function print_help(invocation, distribution)
 	print("True-random mode uses fresh OS CSPRNG entropy; deterministic mode uses")
 	print("a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.")
 	print("A positional dN rolls an N-sided die by selecting uniformly from 1..N.")
+	print("Physical dice seeding (random, randomz, randomr): --dice MdN mixes OS bytes;")
+	print("--dice-only MdN requires 256 nominal bits. See README for transcript options.")
 	print("")
 	print("Distribution charts:")
 	print("  Add --help to a distribution for its default chart.")
@@ -789,6 +799,8 @@ local function print_help(invocation, distribution)
 	print("      --weibull[=K]   Weibull distribution; default shape 2, scale 1")
 	print("      --pareto[=K]    Pareto distribution; default shape 2, scale 1")
 	print("      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000")
+	print("      --edge-biased   Integers biased toward bounds, zero and power-of-two edges")
+	print("      --log-uniform   Positive integers weighted by reciprocal size")
 	print("      --binomial[=N]  Binomial successes; default trials 10, probability 0.5")
 	print("      --cauchy        Cauchy distribution; default location 0, scale 1")
 	print("      --student-t[=D] Student-t distribution; default degrees 5, scale 1")
@@ -968,6 +980,7 @@ local function apply_state(options, positionals)
 		options.log_normal, options.beta, options.gamma, options.geometric = false, false, false, false
 		options.weibull, options.pareto, options.zipf = false, false, false
 		options.binomial, options.cauchy, options.student_t = false, false, false
+		options.edge_biased, options.log_uniform = false, false
 		if args.distribution == "uniform" then
 		elseif args.distribution == "normal" then options.normalized = true
 		elseif args.distribution == "exponential" then options.exponential = true
@@ -982,6 +995,8 @@ local function apply_state(options, positionals)
 		elseif args.distribution == "binomial" then options.binomial = true
 		elseif args.distribution == "cauchy" then options.cauchy = true
 		elseif args.distribution == "student-t" then options.student_t = true
+		elseif args.distribution == "edge-biased" then options.edge_biased = true
+		elseif args.distribution == "log-uniform" then options.log_uniform = true
 		else return nil, "state distribution is unsupported" end
 	end
 
@@ -1170,6 +1185,24 @@ local function parse_args()
 				stderr_write("Test file not found (searched RANDOM_TEST_FILE and executable-relative paths)\n")
 				os.exit(1)
 			end
+		elseif arg_val == "--dice" or arg_val == "--dice-only" or attached_option == "--dice" or attached_option == "--dice-only" then
+			if options.dice_rolls then stderr_write("Error: specify one dice mode\n"); os.exit(1) end
+			local value = attached_value or argv[i + 1]
+			if not attached_value then i = i + 1 end
+			if value then options.dice_rolls, options.dice_sides = require("dice_entropy").shape(value) end
+			if not options.dice_rolls then stderr_write("Error: dice shape must be MdN (1..4096 rolls, 2..4294967295 sides)\n"); os.exit(1) end
+			options.dice_only = (attached_option or arg_val) == "--dice-only"
+			options.deterministic, options.generation_option_seen = true, true
+		elseif arg_val == "--dice-unordered" then
+			options.dice_unordered = true
+			options.generation_option_seen = true
+		elseif arg_val == "--dice-source" or attached_option == "--dice-source" then
+			local value = attached_value or argv[i + 1]
+			if not attached_value then i = i + 1 end
+			if not value or value == "" or value == "-" or options.dice_source then
+				stderr_write("Error: --dice-source requires one explicit file path\n"); os.exit(1)
+			end
+			options.dice_source, options.generation_option_seen = value, true
 		elseif arg_val == "--deterministic" or arg_val == "-d" then
 			options.deterministic = true
 			options.generation_option_seen = true
@@ -1193,6 +1226,9 @@ local function parse_args()
 			options.distribution_cli = true
 		elseif arg_val == "--cauchy" then
 			options.cauchy = true
+			options.distribution_cli = true
+		elseif arg_val == "--edge-biased" or arg_val == "--log-uniform" then
+			options[(arg_val:sub(3):gsub("-", "_"))] = true
 			options.distribution_cli = true
 		elseif arg_val == "--beta" or attached_option == "--beta" or
 			arg_val == "--gamma" or attached_option == "--gamma" or
@@ -1509,6 +1545,18 @@ local function parse_args()
 	end
 
 	local state_requested = options.state_text ~= nil or options.state_from_stdin
+	if not options.dice_rolls and (options.dice_source or options.dice_unordered) then
+		stderr_write("Error: dice modifiers require --dice or --dice-only\n"); os.exit(1)
+	end
+	if options.dice_rolls then
+		local env_seed = os.getenv("DRANDOM_SEED")
+		if options.seed_provided or state_requested or (env_seed and env_seed ~= "") then
+			stderr_write("Error: dice modes cannot be combined with a seed or continuation\n"); os.exit(1)
+		end
+		if options.dice_only and (options.random_source or options.no_wait) then
+			stderr_write("Error: --dice-only cannot use an OS entropy option\n"); os.exit(1)
+		end
+	end
 	if state_requested and options.seed_provided then
 		stderr_write("Error: --state/--resume and --seed are mutually exclusive\n")
 		os.exit(1)
@@ -1545,7 +1593,7 @@ local function parse_args()
 		end
 	end
 
-	if options.view and #positionals > 0 then
+	if options.view and #positionals > 0 and not (options.edge_biased or options.log_uniform) then
 		stderr_write("Error: --view does not accept a range\n")
 		os.exit(1)
 	end
@@ -1605,6 +1653,15 @@ local function parse_args()
 	if options.binomial then dist_count = dist_count + 1 end
 	if options.cauchy then dist_count = dist_count + 1 end
 	if options.student_t then dist_count = dist_count + 1 end
+	if options.edge_biased then dist_count = dist_count + 1 end
+	if options.log_uniform then dist_count = dist_count + 1 end
+	if options.log_uniform and options.start_val and options.start_val < 1 then
+		stderr_write("Error: log-uniform sizes must be positive\n"); os.exit(1)
+	end
+	if options.view and (options.edge_biased or options.log_uniform) and options.start_val and
+		(options.start_val > options.end_val or options.end_val - options.start_val >= MAX_EXACT_INTEGER) then
+		stderr_write("Error: fuzz chart range must be ordered and contain at most 2^53 values\n"); os.exit(1)
+	end
 	if options.chart_renderer_flag and not options.view then
 		stderr_write("Error: --kitty, --sixel, --utf8, and --utf8-graphics require --help or --view\n")
 		os.exit(1)
@@ -1916,7 +1973,24 @@ local function main()
 	if options.deterministic then
 		local env_seed_raw = os.getenv("DRANDOM_SEED")
 		local env_seed_set = env_seed_raw ~= nil and env_seed_raw ~= ""
-		if options.state_seed ~= nil then
+		if options.dice_rolls then
+			local dice = require("dice_entropy")
+			local rolls, sides = options.dice_rolls, options.dice_sides
+			local minimum = dice.min_bits(rolls, sides, options.dice_unordered)
+			if options.dice_only and minimum < 256 then
+				stderr_write("Error: --dice-only requires at least 256 nominal min-entropy bits\n"); os.exit(1)
+			end
+			local transcript, err = require("dice_cli_io").read(options.dice_source, rolls, sides)
+			if not transcript then emit_error_json(err, "io"); os.exit(1) end
+			local values = dice.parse_transcript(transcript, rolls, sides)
+			if not values then stderr_write("Error: invalid dice transcript (count or face out of range)\n"); os.exit(1) end
+			local mode = (options.dice_only and 3 or 1) + (options.dice_unordered and 1 or 0)
+			local os_bytes = ""
+			if not options.dice_only then os_bytes = make_entropy_reader(options.random_source, options.no_wait)(32) end
+			seed_material = assert(dice.derive(mode, sides, values, os_bytes))
+			notices[#notices + 1] = "Dice nominal min-entropy floor: " .. minimum .. " bits (ideal independent fair rolls)"
+			if options.dice_only then warnings[#warnings + 1] = "Dice-only seed: no OS entropy used" end
+		elseif options.state_seed ~= nil then
 			seed_material = options.state_seed
 		elseif options.seed_provided then
 			seed_material = options.seed
@@ -2039,7 +2113,7 @@ local function main()
 	local show_defaults_msg = false
 
 	if options.binary_output then
-		start_val = options.start_val or 0
+		start_val = options.start_val or (options.log_uniform and 1 or 0)
 		end_val = options.end_val or 255
 		count = options.count
 
@@ -2054,10 +2128,10 @@ local function main()
 	else
 		local range_scaled = supports_range(options) and not
 			(options.normalized and (options.mean or options.stddev))
-		if options.start_val == nil and options.end_val == nil and range_scaled then
+		if options.start_val == nil and options.end_val == nil and range_scaled and not (options.edge_biased or options.log_uniform) then
 			show_defaults_msg = true
 		end
-		start_val = options.start_val or 0
+		start_val = options.start_val or (options.log_uniform and 1 or 0)
 		end_val = options.end_val or 99
 		count = options.count or (not options.stream and 1 or nil)
 	end
@@ -2148,7 +2222,7 @@ local function main()
 		binary_ptr = binary_data:reserve(sampled_chunk)
 	end
 
-	local prepared_geometric, prepared_zipf
+	local prepared_geometric, prepared_zipf, fuzz_sampler, fuzz_plan
 	local probability, degrees, scale, location, draw_word, draw_beta, draw_normal, draw_gamma
 	if options.geometric then
 		local probability = options.probability or {fx.parse("0.5")}
@@ -2156,6 +2230,10 @@ local function main()
 	elseif options.zipf then
 		local shape = options.shape or {ONE_M, ONE_E}
 		prepared_zipf = power_laws.zipf_prepare(shape[1], shape[2], options.ranks or 1000)
+	elseif options.edge_biased or options.log_uniform then
+		local ranges = require('fuzz_ranges')
+		fuzz_plan = (options.edge_biased and ranges.prepare_edge or ranges.prepare_log)(start_val, end_val)
+		fuzz_sampler = options.edge_biased and ranges.edge or ranges.log_uniform
 	elseif options.binomial then
 		probability = options.probability or {fx.parse("0.5")}
 		draw_word = function() return rand_func(0, 4294967295) end
@@ -2210,6 +2288,8 @@ local function main()
 			value = { power_laws.pareto(shape[1], shape[2], scale[1], scale[2], uniform_func) }
 		elseif options.zipf then
 			value = power_laws.zipf(prepared_zipf, rand_func, uniform_func)
+		elseif fuzz_sampler then
+			value = fuzz_sampler(fuzz_plan, rand_func)
 		elseif options.binomial then
 			value = binomial.sample(options.trials or 10, probability[1], probability[2], draw_word, draw_beta)
 		elseif options.cauchy or options.student_t then

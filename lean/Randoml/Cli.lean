@@ -105,7 +105,7 @@ def firstSome (first second : Option α) : Option α :=
   | none => second
 
 def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale probability location : Option NamedFixed)
-    (ranks trials : Option Nat) (defaults : Bool) : Chart.Spec :=
+    (ranks trials : Option Nat) (bounds : Option (Int × Int)) (defaults : Bool) : Chart.Spec :=
   let zero := fromInt 0
   let one := fromInt 1
   let two := fromInt 2
@@ -199,6 +199,13 @@ def chartSpec (mode : Mode) (mean stddev rate lambda alpha beta shape scale prob
         second := scale.map (·.value) |>.getD one
         title := "Student-t"
         parameters := s!"Parameters: degrees={shape.map (·.text) |>.getD "5"}, scale={scale.map (·.text) |>.getD "1"}." }
+  | .edgeBiased | .logUniform =>
+      let (lo, hi) := bounds.getD (mode.defaultFirst, 99)
+      { kind := if mode == .edgeBiased then .edgeBiased else .logUniform
+        first := fromInt lo
+        second := fromInt hi
+        title := if mode == .edgeBiased then "Edge-biased integers" else "Log-uniform integers"
+        parameters := s!"Parameters: range={lo}..{hi}." }
 
 def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := Id.run do
   let mut selected := if normalInvocation program then Mode.normal else .uniform
@@ -215,6 +222,8 @@ def selectedHelpMode (arguments : Array ByteArray) (program : String) : Mode := 
         | "--weibull" => some .weibull
         | "--pareto" => some .pareto
         | "--zipf" => some .zipf
+        | "--edge-biased" => some .edgeBiased
+        | "--log-uniform" => some .logUniform
         | "--binomial" => some .binomial
         | "--cauchy" => some .cauchy
         | "--student-t" => some .studentT
@@ -268,6 +277,8 @@ def embeddedKey : Mode → String
   | .binomial => "binomial"
   | .cauchy => "cauchy"
   | .studentT => "student_t"
+  | .edgeBiased => "edge_biased"
+  | .logUniform => "log_uniform"
   | .uniform => ""
 
 def renderEmbeddedKitty (chart : GeneratedCharts.EmbeddedChart) (tmux : Bool) :
@@ -336,6 +347,8 @@ def helpText (program : String) : String :=
     "True-random mode uses fresh OS CSPRNG entropy; deterministic mode uses",
     "a seeded BLAKE3 keyed XOF. A public seed is reproducible, not secret.",
     "A positional dN rolls an N-sided die by selecting uniformly from 1..N.",
+    "Physical dice seeding (random, randomz, randomr): --dice MdN mixes OS bytes;",
+    "--dice-only MdN requires 256 nominal bits. See README for transcript options.",
     "",
     "Distribution charts:",
     "  Add --help to a distribution for its default chart.",
@@ -359,6 +372,8 @@ def helpText (program : String) : String :=
     "      --weibull[=K]   Weibull distribution; default shape 2, scale 1",
     "      --pareto[=K]    Pareto distribution; default shape 2, scale 1",
     "      --zipf[=S]      Finite Zipf distribution; default exponent 1, ranks 1000",
+    "      --edge-biased   Integers biased toward bounds, zero and power-of-two edges",
+    "      --log-uniform   Positive integers weighted by reciprocal size",
     "      --binomial[=N]  Binomial successes; default trials 10, probability 0.5",
     "      --cauchy        Cauchy distribution; default location 0, scale 1",
     "      --student-t[=D] Student-t distribution; default degrees 5, scale 1",
@@ -458,11 +473,11 @@ def makeSource (options : Options) : IO (Except String (Options × CliSource.Sou
     pure (.ok (options, .entropy (← openEntropy options)))
 
 def generationBounds (options : Options) : Except String (Int × Int × Nat × Bool) := do
-  let (start, stop) := options.range.getD (if options.binary then (0, 255) else (0, 99))
+  let (start, stop) := options.range.getD (options.mode.defaultFirst, if options.binary then 255 else 99)
   let count := options.count.getD 1
   if options.binary ∧ start < 0 then throw "start value must be >= 0 for binary output"
   if options.binary ∧ stop > 255 then throw "end value must be <= 255 for binary output"
-  if (options.mode == .uniform ∨ options.mode == .normal) ∧ start > stop then
+  if options.mode.acceptsRange ∧ start > stop then
     throw "start value must be less than or equal to end value"
   if stop - start ≥ Fixed.clamp then
     throw "an inclusive integer range may contain at most 2^53 values"
@@ -533,6 +548,15 @@ def generate (options : Options) (source : CliSource.Source)
   | .zipf =>
       let some plan := options.zipfPlan | return .error "Zipf parameters are absent"
       match ← CliSource.zipf source plan with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.integer value, source))
+  | .edgeBiased =>
+      let some points := options.edgePlan | return .error "edge plan is absent"
+      match ← CliSource.edgeBiased source start stop points with
+      | .error message => pure (.error message)
+      | .ok (value, source) => pure (.ok (.integer value, source))
+  | .logUniform =>
+      match ← CliSource.logUniform source start stop with
       | .error message => pure (.error message)
       | .ok (value, source) => pure (.ok (.integer value, source))
   | .binomial =>
@@ -659,6 +683,8 @@ def modeName : Mode → String
   | .binomial => "binomial"
   | .cauchy => "cauchy"
   | .studentT => "student-t"
+  | .edgeBiased => "edge-biased"
+  | .logUniform => "log-uniform"
 
 def asciiWhitespace (byte : UInt8) : Bool :=
   byte = 9 ∨ byte = 10 ∨ byte = 11 ∨ byte = 12 ∨ byte = 13 ∨ byte = 32
@@ -842,7 +868,7 @@ def canonicalArgs (options : Options) (bounds : Option (Int × Int × Nat)) :
     return "{" ++ String.intercalate "," fields.toList ++ "}"
   let some (start, stop, count) := bounds | throw "generation bounds are absent"
   fields := pushStringField fields "distribution" (modeName options.mode)
-  let rangeScaled := (options.mode == .uniform ∨ options.mode == .normal) ∧
+  let rangeScaled := options.mode.acceptsRange ∧
     !(options.mode == .normal ∧ (options.mean.isSome ∨ options.stddev.isSome))
   if rangeScaled then fields := pushStringField fields "range" s!"{start}..{stop}"
   fields := pushStringField fields "count" (toString count)
@@ -882,7 +908,7 @@ def canonicalArgs (options : Options) (bounds : Option (Int × Int × Nat)) :
   | .studentT =>
       fields := pushStringField fields "df" (options.shape.map (·.text) |>.getD "5")
       fields := pushStringField fields "scale" (options.scale.map (·.text) |>.getD "1")
-  | .uniform => pure ()
+  | .uniform | .edgeBiased | .logUniform => pure ()
   if stateNeedsPrecision options then
     fields := pushStringField fields "precision" (toString options.precision)
   if options.binary then fields := fields.push "\"binary\":true"
@@ -1011,7 +1037,7 @@ def run (arguments : Array ByteArray) : IO (Except String Unit) := do
     return ← printChart arguments
       (chartSpec options.mode options.mean options.stddev options.rate options.lambda
         options.alpha options.beta options.shape options.scale options.probability options.location
-        options.ranks options.trials false) false
+        options.ranks options.trials options.range false) false
   runGeneration options
 
 @[export randoml_cli_run]

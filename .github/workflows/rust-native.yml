@@ -46,6 +46,23 @@ jobs:
           version=$(<rust/toolchain-version)
           cargo "+$version" test --locked --workspace
           cargo "+$version" build --locked --release -p randomr-cli
+          cargo "+$version" build --locked --release -p randomr --example bend2_bench
+      - name: Check native benchmark accounting against the frozen LuaJIT vector
+        shell: pwsh
+        run: |
+          # experiments/bend2_expected.lua 0 4096 {1,3,128} 42
+          $lines = & .\target\release\examples\bend2_bench.exe 0 4096 128 1076947244 4032709435 3978906455 42 256 524288
+          if ($LASTEXITCODE -ne 0 -or $lines.Length -ne 2 -or $lines[0] -ne 'READY') {
+            throw 'native Windows benchmark did not verify its timed work'
+          }
+          $result = $lines[1] | ConvertFrom-Json
+          $samples = $result.rows[0].samples
+          if (-not $result.correct -or $result.position -ne '524288' -or $result.iterations -ne 32768 -or
+              $result.peak_rss_bytes -le 0 -or $result.rss_method -notlike 'Windows K32GetProcessMemoryInfo*' -or
+              $samples.cpu_ns.Count -ne 7 -or $samples.wall_ns.Count -ne 7 -or
+              (@($samples.cpu_ns + $samples.wall_ns | Where-Object { $_ -le 0 }).Count -ne 0)) {
+            throw 'native Windows benchmark returned invalid clock, memory, or cursor measurements'
+          }
       - name: Prove native architecture and deterministic runtime
         shell: pwsh
         run: |

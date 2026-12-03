@@ -108,7 +108,8 @@
             sha256sum bend/Core.bend bend/Fixed.bend bend/Draw.bend \
               bend/ZigguratTables.bend bend/Ziggurat.bend bend/Sampler.bend bend/Library.bend \
               bend/Count.bend bend/Geometric.bend bend/Decimal.bend bend/Chart.bend \
-              bend/Batch.bend bend/Selection.bend bend/PowerLaws.bend bend/Binomial.bend bend/StudentT.bend > core-source.sha256
+              bend/Batch.bend bend/Selection.bend bend/PowerLaws.bend bend/Binomial.bend bend/StudentT.bend \
+              bend/FuzzRanges.bend > core-source.sha256
             runHook postBuild
           '';
           installPhase = ''
@@ -118,7 +119,8 @@
             install -m644 bend/Core.bend bend/Fixed.bend bend/Draw.bend bend/ZigguratTables.bend \
               bend/Ziggurat.bend bend/Sampler.bend bend/Library.bend bend/LAWS.bend bend/PROOF.bend $out/lib/bend/random/
             install -m644 bend/Count.bend bend/Geometric.bend bend/Decimal.bend bend/Chart.bend \
-              bend/Batch.bend bend/Selection.bend bend/PowerLaws.bend bend/Binomial.bend bend/StudentT.bend $out/lib/bend/random/
+              bend/Batch.bend bend/Selection.bend bend/PowerLaws.bend bend/Binomial.bend bend/StudentT.bend \
+              bend/FuzzRanges.bend $out/lib/bend/random/
             install -m644 core.mjs fixed.mjs draw.mjs tables.mjs sampler.mjs count.mjs \
               decimal.mjs chart.mjs index.mjs $out/lib/javascript/random/
             install -m644 compiler-cost.json $out/share/random-bend2-lib/
@@ -271,7 +273,7 @@
           installPhase = ''
             runHook preInstall
             mkdir -p $out/lib/roc/random $out/share/licenses/random-roc-lib
-            for module in main Fixed Codec Blake3 Drbg Draw Sampler Ziggurat ZigguratTables Count Geometric Decimal Chart Batch Selection PowerLaws Binomial StudentT; do
+            for module in main Fixed FuzzRanges Codec Blake3 Drbg Draw Sampler Ziggurat ZigguratTables Count Geometric Decimal Chart Batch Selection PowerLaws Binomial StudentT; do
               install -m644 roc/"$module".roc $out/lib/roc/random/
             done
             install -m644 LICENSE $out/share/licenses/random-roc-lib/LICENSE
@@ -423,7 +425,7 @@
         testTools = with pkgs; [
           bashInteractive coreutils gnugrep ripgrep gawk bc xxd binutils gnutar git file
           stdenv.cc libsixel imagemagick nodejs wasm-tools jq time
-        ];
+        ] ++ lib.optionals stdenv.hostPlatform.isLinux [ util-linux ];
         # The installed 80-case CLI self-test needs ordinary shell utilities,
         # not the compilers, cross toolchains, image decoders, Node, or WASM
         # tooling used by the repository-wide CI gates. Keeping this list

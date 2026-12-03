@@ -3,6 +3,7 @@ import Randoml.Chart
 import Randoml.Geometric
 import Randoml.PowerLaws
 import Randoml.Binomial
+import Randoml.FuzzRanges
 
 namespace Randoml.CliOptions
 
@@ -23,7 +24,15 @@ inductive Mode
   | binomial
   | cauchy
   | studentT
+  | edgeBiased
+  | logUniform
 deriving BEq, Repr
+
+def Mode.fuzz (mode : Mode) : Bool := mode == .edgeBiased || mode == .logUniform
+
+def Mode.acceptsRange (mode : Mode) : Bool := mode == .uniform || mode == .normal || mode.fuzz
+
+def Mode.defaultFirst (mode : Mode) : Int := if mode == .logUniform then 1 else 0
 
 inductive Operation
   | generate
@@ -93,6 +102,7 @@ structure Options where
   trials : Option Nat := none
   location : Option NamedFixed := none
   zipfPlan : Option Zipf := none
+  edgePlan : Option (Array Int) := none
   view : Bool := false
   renderer : Option Chart.Renderer := none
   action : Option Action := none
@@ -325,7 +335,7 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
   if options.streaming ∧ options.operation != .generate then
     throw "--stream requires number or binary generation"
   if options.encodingCount > 1 then throw "output encodings are mutually exclusive"
-  if options.view ∧ options.range.isSome then throw "--view does not accept a range"
+  if options.view ∧ options.range.isSome ∧ !options.mode.fuzz then throw "--view does not accept a range"
   if options.view ∧ options.modeCount != 1 then
     throw "--view requires exactly one alternate distribution"
   if options.view ∧ options.generationSeen then
@@ -398,11 +408,19 @@ def validate (options : Options) (stateApplied : Bool := false) : Except String 
     throw "--weighted does not support an empty delimiter"
   if options.delimiterSet ∧ (text? options.delimiter).isNone then
     throw "--delimiter must be valid UTF-8"
+  let (lo, hi) := options.range.getD (options.mode.defaultFirst, if options.binary then 255 else 99)
+  if options.mode == .logUniform ∧ lo < 1 then throw "log-uniform sizes must be positive"
+  if options.view ∧ (options.mode == .edgeBiased ∨ options.mode == .logUniform) ∧
+      !Randoml.FuzzRanges.validBounds lo hi then
+    throw "fuzz chart range must be ordered and contain at most 2^53 values"
   if options.mode == .zipf then
     let shape := options.shape.map (·.value) |>.getD (fromInt 1)
     let plan ← optionToExcept "Zipf exponent must be in [1/8, 2]"
       (Zipf.prepare shape (options.ranks.getD 1000))
     pure { options with zipfPlan := some plan }
+  else if options.mode == .edgeBiased then
+    let points ← optionToExcept "invalid edge-biased range" (Randoml.FuzzRanges.anchors lo hi)
+    pure { options with edgePlan := some points }
   else pure options
 
 def parse (arguments : Array ByteArray) : Except String Options := do
@@ -458,6 +476,8 @@ def parse (arguments : Array ByteArray) : Except String Options := do
     | "--poisson" => options := selectMode options .poisson
     | "--geometric" => options := selectMode options .geometric
     | "--cauchy" => options := selectMode options .cauchy
+    | "--edge-biased" => options := selectMode options .edgeBiased
+    | "--log-uniform" => options := selectMode options .logUniform
     | "--log-normal" => options := selectMode options .logNormal
     | "--choose" => options := selectOperation options .choose
     | "--shuffle" => options := selectOperation options .shuffle
@@ -586,16 +606,16 @@ def parse (arguments : Array ByteArray) : Except String Options := do
             if argument.startsWith "--" then throw s!"unknown option: {argument}"
             positional := positional.push argument
   if options.action.isSome then return options
-  if options.view ∧ !positional.isEmpty then throw "--view does not accept a range"
+  if options.view ∧ !positional.isEmpty ∧ !options.mode.fuzz then throw "--view does not accept a range"
   if positional.size > 1 then
     throw "expected at most one range (dN, M-N, M..N, or M...N)"
   if let some literal := positional[0]? then
-    if !(options.mode == .uniform ∨ options.mode == .normal) then
+    if !options.mode.acceptsRange then
       throw "ranges do not apply to the selected distribution"
     if options.mode == .normal ∧ (options.mean.isSome ∨ options.stddev.isSome) then
       throw "a range cannot be combined with custom normal parameters"
     let range ← parseRange literal
-    options := { options with range := some range, generationSeen := true }
+    options := { options with range := some range, generationSeen := options.generationSeen || !options.mode.fuzz }
   validate options
 
 end Randoml.CliOptions

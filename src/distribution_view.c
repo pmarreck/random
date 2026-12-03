@@ -41,7 +41,8 @@ static int make_curve(randomz_distribution distribution, randomz_fixed first,
 	if (status != RANDOMZ_OK) return status;
 	sampled->discrete = false;
 	if (distribution == RANDOMZ_DISTRIBUTION_POISSON || distribution == RANDOMZ_DISTRIBUTION_ZIPF ||
-		distribution == RANDOMZ_DISTRIBUTION_BINOMIAL) {
+		distribution == RANDOMZ_DISTRIBUTION_BINOMIAL || distribution == RANDOMZ_DISTRIBUTION_EDGE_BIASED ||
+		distribution == RANDOMZ_DISTRIBUTION_LOG_UNIFORM) {
 		int64_t minimum;
 		int64_t maximum;
 		if (randomz_fixed_to_int_trunc(sampled->x_min, &minimum) != RANDOMZ_OK ||
@@ -98,7 +99,8 @@ static int axis_legend(randomz_distribution distribution, const curve *sampled)
 	if (scale != 0) printf("; multiply x labels by 2^%" PRId32, scale);
 	printf(".\nVertical axis: relative probability %s, 0 to 1 (ticks: 0.25, 0.5, 0.75).\n",
 		distribution == RANDOMZ_DISTRIBUTION_POISSON || distribution == RANDOMZ_DISTRIBUTION_GEOMETRIC ||
-		distribution == RANDOMZ_DISTRIBUTION_ZIPF || distribution == RANDOMZ_DISTRIBUTION_BINOMIAL
+		distribution == RANDOMZ_DISTRIBUTION_ZIPF || distribution == RANDOMZ_DISTRIBUTION_BINOMIAL ||
+		distribution == RANDOMZ_DISTRIBUTION_EDGE_BIASED || distribution == RANDOMZ_DISTRIBUTION_LOG_UNIFORM
 			? "mass" : "density");
 	return ferror(stdout) ? -1 : RANDOMZ_OK;
 }

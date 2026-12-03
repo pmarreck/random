@@ -27,7 +27,7 @@ in pkgs.stdenvNoCC.mkDerivation {
     mkdir -p $out/src $out/include $out/lib $out/tests
     install -m644 product/lib/librandomz.a $out/lib/
     install -m644 include/randomz.h $out/include/
-    install -m644 src/randomz_cli.c src/build_platform.h src/distribution_view.c \
+    install -m644 src/randomz_cli.c src/build_platform.h src/dice_cli.h src/distribution_view.c \
       src/distribution_view.h src/distribution_charts.inc src/entropy_backend.h \
       src/state_json.c src/state_json.h $out/src/
     install -m644 tests/randomz_abi_test.c $out/tests/

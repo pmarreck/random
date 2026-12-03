@@ -5,6 +5,7 @@ import Randoml.Decimal
 import Randoml.Distribution
 import Randoml.Geometric
 import Randoml.PowerLaws
+import Randoml.FuzzRanges
 import Randoml.Binomial
 import Randoml.StudentT
 import Randoml.Curve
